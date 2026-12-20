@@ -514,5 +514,12 @@ Every game can now be restarted in-place (same room, same seats, invites, bot se
 ### 🟢 Verification (Phase 41)
 - Full suite green (**40 files / 454 tests**), root + web-client typechecks clean, root + web-client oxlint clean (only pre-existing warnings), `@packages/server` + `web-client` production builds pass.
 
+## 🟢 Post-Scan Hardening & Doc Sync (Phase 42)
+- **Typecheck & Lint Cleanup:** Fixed `TS7006`/`TS2532` errors in `packages/catan-engine/__tests__/restart.test.ts`, removed unused variable warning in `Room.test.ts`, extracted `utils/invite.ts` and fixed React hook dependencies (`useToasts` `useCallback`, `GameRoom`/`CatanRoom`/`ScotlandYardRoom` WS & memo deps) — **0 errors and 0 warnings** across both root and `web-client` `oxlint`.
+- **Docker Build Fix:** Added `@packages/ai` (`package.json` + source) to both stages of `packages/server/Dockerfile`.
+- **Server Persistence & Lifecycle Fixes:** `Room.addConnection` now clears `tokenIssuedAt` on token redemption; `Room.loadState` restores `roomCode`; `RoomManager.initFromRedis` uses crypto RNG instead of `0.5`; `RoomManager` 5-minute disconnect auto-forfeit now targets `FORCE_END_TURN` / `SKIP_TURN` across all three games; `Room.dispatch` eliminates duplicate Pub/Sub publishes; `PubSubManager` uses `redisReplacer`/`redisReviver` for `Infinity`.
+- **Engine & Client Edge Cases:** Added `_mrXHasValidMove` trapped-Mr.-X win check in `ScotlandYardEngine`; guarded Catan dev-card reducers (`MAIN_TURN`), Monopoly `FINISHED` state in `reduce`, and `RESTART_GAME` seat membership; fixed `ScotlandYardRoom` `ACTION_REJECTED` (`data.error`) + `FINISHED` reconnect overlay; added `ACTION_REJECTED` toasts in `GameRoom`/`CatanRoom` and safe `copyInvite` + timer cleanup in `Lobby`.
+- **Verification & Docs:** Added regression tests across server, engine, and client (**40 files / 460 tests** passing); updated and streamlined `COVERAGE.md`, `README.md`, `FIXES.md`, `docs/ARCHITECTURE.md`, `AGENTS.md`, and `.agents/rules/`.
+
 ## 🔮 Future Additions (Post-MVP)
 

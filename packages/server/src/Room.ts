@@ -242,6 +242,9 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     (this as { ownerPlayerId: string | null }).ownerPlayerId = data.ownerPlayerId ?? null;
     (this as { botSeats: ReadonlySet<string> }).botSeats = new Set(data.botSeats ?? []);
     (this as { isPublic: boolean }).isPublic = data.isPublic === true;
+    if (data.roomCode) {
+      (this as { roomCode: string }).roomCode = data.roomCode;
+    }
   }
 
   public getState(): S {
@@ -262,10 +265,11 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     if (noPlayers) {
       this.startTurnTimer();
     }
+    this.tokenIssuedAt.delete(playerId);
     this.disconnectedAt.delete(playerId);
     this.lastActivity = Date.now();
     this.saveState();
-    this.broadcastState();
+    this.deliverStateToConnection(connection, playerId, this.timerMeta());
   }
 
   public removeConnection(playerId: string) {
@@ -297,7 +301,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
     // Spectators are not persisted and do not extend the room's activity TTL
     // (lastActivity) — they merely observe the broadcast stream.
-    this.broadcastState();
+    this.broadcastState(false);
   }
 
   public removeSpectatorConnection(spectatorId: string) {
@@ -305,8 +309,8 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     if (this.connectionCount() === 0 && this.pubsub) {
       this.pubsub.unsubscribe(this.id);
     } else if (this.connectionCount() > 0) {
-      // Notify the remaining players/spectators that the live count changed.
-      this.broadcastState();
+      // Notify the remaining local players/spectators that the live count changed.
+      this.broadcastState(false);
     }
   }
 
@@ -356,7 +360,14 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
    */
   private checkTurnTimeout() {
     if (this.turnTimeLimitMs <= 0) return;
-    const state = this.state as unknown as { status?: string; activePlayerId?: string; currentPlayerIndex?: number; players?: ReadonlyArray<{ id: string; status?: string }>; turnPhase?: string };
+    const state = this.state as unknown as {
+      status?: string;
+      activePlayerId?: string;
+      currentPlayerIndex?: number;
+      players?: ReadonlyArray<{ id: string; status?: string }>;
+      turnPhase?: string;
+      pendingDiscards?: Readonly<Record<string, number>>;
+    };
     // Only enforce the timer while a game is actively in progress; otherwise
     // (lobby, finished) never force a turn. The timer itself is kept alive by
     // the connection lifecycle (started on first connection, stopped on last).
@@ -371,20 +382,20 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
 
     const activeId = state.activePlayerId ?? (state.players && state.players[state.currentPlayerIndex || 0]?.id);
 
-    // Catan: only force during MAIN_TURN (sub-phases are mandatory and must not
-    // be auto-advanced; the reducer also rejects FORCE_END_TURN there).
-    if (this.gameType === 'catan' && state.turnPhase && state.turnPhase !== 'MAIN_TURN') {
-      this.turnStartedAt = Date.now();
-      return;
-    }
-
-    if (!activeId) {
-      this.turnStartedAt = Date.now();
-      return;
-    }
-
     let forcedAction: unknown;
-    if (this.gameType === 'monopoly' || this.gameType === 'catan') {
+    if (this.gameType === 'catan' && state.turnPhase && state.turnPhase !== 'MAIN_TURN') {
+      const targetId = state.turnPhase === 'DISCARD_PHASE'
+        ? Object.keys(state.pendingDiscards ?? {})[0]
+        : activeId;
+      if (!targetId) {
+        this.turnStartedAt = Date.now();
+        return;
+      }
+      forcedAction = { type: 'FORCE_SUBPHASE_STEP', playerId: targetId };
+    } else if (!activeId) {
+      this.turnStartedAt = Date.now();
+      return;
+    } else if (this.gameType === 'monopoly' || this.gameType === 'catan') {
       forcedAction = { type: 'FORCE_END_TURN', playerId: activeId };
     } else if (this.gameType === 'scotland-yard') {
       forcedAction = { type: 'SKIP_TURN', playerId: activeId };
@@ -415,9 +426,11 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.state = result.data.nextState;
     this.turnStartedAt = Date.now();
     this.saveState();
-    this.broadcastState();
     if (result.data.events.length > 0) {
+      this.broadcastState(false);
       this.broadcastEvents(result.data.events);
+    } else {
+      this.broadcastState(true);
     }
   }
 
@@ -476,12 +489,17 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     });
   }
 
-  private broadcastState() {
+  private deliverStateToConnection(connection: IClientConnection, targetPlayerId: string, timer: unknown) {
+    const stateForConn = typeof this.engine.getStateForPlayer === 'function'
+      ? this.engine.getStateForPlayer(this.state, playerId(targetPlayerId))
+      : this.state;
+    connection.send(this.stateMessage(stateForConn, timer));
+  }
+
+  private deliverStateToConnections(timer: unknown) {
     const hasProjection = typeof this.engine.getStateForPlayer === 'function';
-    const timer = this.timerMeta();
     if (!hasProjection) {
-      // No hidden info: the full state is identical for every player, so
-      // serialize ONCE and reuse the same payload string for all connections.
+      // No hidden info: serialize ONCE and reuse for all connections and spectators.
       const payload = this.stateMessage(this.state, timer);
       for (const conn of this.connections.values()) {
         conn.send(payload);
@@ -489,46 +507,52 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       for (const conn of this.spectatorConnections.values()) {
         conn.send(payload);
       }
-    } else {
-      for (const [pid, conn] of this.connections.entries()) {
-        const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(pid));
+      return;
+    }
+
+    const spectatorState = this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID));
+    const spectatorPayload = this.stateMessage(spectatorState, timer);
+
+    // Engines with a shared projection (e.g. Monopoly masked decks) or states
+    // where the spectator projection equals the raw state (e.g. Scotland Yard
+    // reveal/finished turns) produce the same frame for every recipient.
+    if (this.engine.hasSharedProjection || spectatorState === this.state) {
+      for (const conn of this.connections.values()) {
+        conn.send(spectatorPayload);
+      }
+      for (const conn of this.spectatorConnections.values()) {
+        conn.send(spectatorPayload);
+      }
+      return;
+    }
+
+    let rawPayload: string | null = null;
+    for (const [pid, conn] of this.connections.entries()) {
+      const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(pid));
+      if (stateForPlayer === this.state) {
+        rawPayload ??= this.stateMessage(this.state, timer);
+        conn.send(rawPayload);
+      } else if (stateForPlayer === spectatorState) {
+        conn.send(spectatorPayload);
+      } else {
         conn.send(this.stateMessage(stateForPlayer, timer));
       }
-      // Spectators always receive the fully-hidden projection (a sentinel id
-      // that can never match a real seat).
-      const spectatorState = this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID));
-      const payload = this.stateMessage(spectatorState, timer);
-      for (const conn of this.spectatorConnections.values()) {
-        conn.send(payload);
-      }
     }
-    if (this.pubsub) {
+    for (const conn of this.spectatorConnections.values()) {
+      conn.send(spectatorPayload);
+    }
+  }
+
+  private broadcastState(publishToPubSub = true) {
+    const timer = this.timerMeta();
+    this.deliverStateToConnections(timer);
+    if (publishToPubSub && this.pubsub) {
       this.pubsub.publish(this.id, { state: this.state, timer });
     }
   }
 
   private broadcastRemoteState(timer?: unknown) {
-    const hasProjection = typeof this.engine.getStateForPlayer === 'function';
-    const t = timer ?? this.timerMeta();
-    if (!hasProjection) {
-      const payload = this.stateMessage(this.state, t);
-      for (const conn of this.connections.values()) {
-        conn.send(payload);
-      }
-      for (const conn of this.spectatorConnections.values()) {
-        conn.send(payload);
-      }
-    } else {
-      for (const [pid, conn] of this.connections.entries()) {
-        const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(pid));
-        conn.send(this.stateMessage(stateForPlayer, t));
-      }
-      const spectatorState = this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID));
-      const payload = this.stateMessage(spectatorState, t);
-      for (const conn of this.spectatorConnections.values()) {
-        conn.send(payload);
-      }
-    }
+    this.deliverStateToConnections(timer ?? this.timerMeta());
   }
 
   private timerMeta() {

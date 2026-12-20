@@ -1,7 +1,12 @@
 import { Room, generateRoomCode } from './Room';
-import { GAME_CONFIGS, IGameEngine, IGameState, IPlayerAction, IGameEvent, type GameType } from '@packages/engine-core';
+import { GAME_CONFIGS, IGameEngine, IGameState, IPlayerAction, IGameEvent, IRandomProvider, type GameType } from '@packages/engine-core';
 import { RedisStore, redisReviver } from './RedisStore';
 import { PubSubManager } from './PubSubManager';
+import crypto from 'node:crypto';
+
+const defaultRandomProvider: IRandomProvider = {
+  next: () => crypto.randomBytes(4).readUInt32LE(0) / 0xffffffff
+};
 
 const ROOM_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000; // Check every 5 minutes
@@ -30,6 +35,9 @@ export interface RoomDirectoryEntry {
 export class RoomManager {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private rooms: Map<string, Room<any, any, any>> = new Map();
+  /** Subset of live rooms that contain at least one server-side bot seat, so
+   *  BotController sweeps only rooms that can ever have a bot turn. */
+  private botRoomSet: Set<Room<any, any, any>> = new Set();
   /** Rooms indexed by their human-shareable invite code. Codes are matched
    *  case-insensitively (uppercased at lookup), so `abc123` and `ABC123` hit
    *  the same room. */
@@ -60,6 +68,9 @@ export class RoomManager {
     }
     this.rooms.set(room.id, room);
     this.codeToRoom.set(room.roomCode, room);
+    if (room.botSeats.size > 0) {
+      this.botRoomSet.add(room);
+    }
     room.setPubSub(this.pubsub);
     return room.id;
   }
@@ -79,9 +90,14 @@ export class RoomManager {
     return this.getRoom(idOrCode) ?? this.getRoomByCode(idOrCode);
   }
 
-  /** Iterate every live room. Used by the BotController sweep. */
+  /** Iterate every live room. */
   public *allRooms(): Iterable<Room<IGameState, IPlayerAction, IGameEvent>> {
     yield* this.rooms.values();
+  }
+
+  /** Iterate only live rooms that have bot seats. Used by BotController. */
+  public *botRooms(): Iterable<Room<IGameState, IPlayerAction, IGameEvent>> {
+    yield* this.botRoomSet;
   }
 
   /** Snapshot of the public rooms for the Lobby browser (`GET /rooms`).
@@ -123,11 +139,15 @@ export class RoomManager {
     this.rooms.delete(id);
     if (room) {
       this.codeToRoom.delete(room.roomCode);
+      this.botRoomSet.delete(room);
     }
     RedisStore.del(`room:${id}`).catch(err => this.logger.log(`Redis del error: ${err}`));
   }
 
-  public async initFromRedis(engines: Record<string, IGameEngine<IGameState, IPlayerAction, IGameEvent>>) {
+  public async initFromRedis(
+    engines: Record<string, IGameEngine<IGameState, IPlayerAction, IGameEvent>>,
+    rng: IRandomProvider = defaultRandomProvider
+  ) {
     const keys = await RedisStore.getKeys('room:*');
     // Read the raw snapshots concurrently and build rooms in bounded batches
     // via Promise.allSettled, rather than one sequential `await` round-trip per
@@ -176,7 +196,7 @@ export class RoomManager {
           } while (usedCodes.has(roomCode));
           usedCodes.add(roomCode);
         }
-        const room = new Room(data.id, data.gameType, engine, { next: () => 0.5 }, [], data.state, {
+        const room = new Room(data.id, data.gameType, engine, rng, [], data.state, {
           isHotSeat: data.isHotSeat === true,
           ownerPlayerId: data.ownerPlayerId ?? null,
           turnTimeLimitMs: data.turnTimeLimitMs ?? 0,
@@ -199,6 +219,9 @@ export class RoomManager {
       if (res.status === 'fulfilled' && res.value) {
         this.rooms.set(res.value.id, res.value);
         this.codeToRoom.set(res.value.roomCode, res.value);
+        if (res.value.botSeats.size > 0) {
+          this.botRoomSet.add(res.value);
+        }
         this.logger.log(`[RoomManager] Rehydrated room ${res.value.id} (${res.value.gameType}) from Redis`);
       } else if (res.status === 'rejected') {
         this.logger.log(`[RoomManager] Failed to rehydrate room: ${res.reason}`);
@@ -220,6 +243,7 @@ export class RoomManager {
           room.closeAllConnections();
           this.rooms.delete(id);
           this.codeToRoom.delete(room.roomCode);
+          this.botRoomSet.delete(room);
           RedisStore.del(`room:${id}`).catch(() => {});
           continue;
         }
@@ -232,16 +256,46 @@ export class RoomManager {
            }
         }
 
-        // Forfeit on 5-min disconnect for active player
-        const state = room.getState();
-        if (state && state.activePlayerId) {
-           const activeId = state.activePlayerId;
-           const disconnectedAt = room.disconnectedAt.get(activeId);
-           if (disconnectedAt && now - disconnectedAt > 5 * 60 * 1000) {
-              this.logger.log(`[RoomManager] Player ${activeId} in room ${id} disconnected for >5 mins. Forfeiting turn.`);
-              room.disconnectedAt.delete(activeId); // clear to prevent spam
-              room.dispatch({ type: 'END_TURN', playerId: activeId } as any);
-           }
+        // Forfeit on 5-min disconnect for active (or pending-discard) player
+        const state = room.getState() as unknown as {
+          status?: string;
+          activePlayerId?: string;
+          currentPlayerIndex?: number;
+          players?: ReadonlyArray<{ id: string }>;
+          turnPhase?: string;
+          pendingDiscards?: Readonly<Record<string, number>>;
+        };
+        if (state && (!state.status || state.status === 'IN_PROGRESS')) {
+          if (room.gameType === 'catan' && state.turnPhase === 'DISCARD_PHASE') {
+            for (const discarderId of Object.keys(state.pendingDiscards ?? {})) {
+              const disconnectedAt = room.disconnectedAt.get(discarderId);
+              if (disconnectedAt && now - disconnectedAt > 5 * 60 * 1000) {
+                this.logger.log(`[RoomManager] Player ${discarderId} in room ${id} disconnected for >5 mins during discard. Auto-discarding.`);
+                room.disconnectedAt.delete(discarderId);
+                room.dispatch({ type: 'FORCE_SUBPHASE_STEP', playerId: discarderId } as any);
+              }
+            }
+          } else {
+            const activeId = state.activePlayerId ?? (state.players && state.players[state.currentPlayerIndex || 0]?.id);
+            if (activeId) {
+              const disconnectedAt = room.disconnectedAt.get(activeId);
+              if (disconnectedAt && now - disconnectedAt > 5 * 60 * 1000) {
+                if (room.gameType === 'scotland-yard') {
+                  this.logger.log(`[RoomManager] Player ${activeId} in room ${id} disconnected for >5 mins. Forfeiting turn.`);
+                  room.disconnectedAt.delete(activeId);
+                  room.dispatch({ type: 'SKIP_TURN', playerId: activeId } as any);
+                } else if (room.gameType === 'monopoly' || (room.gameType === 'catan' && (!state.turnPhase || state.turnPhase === 'MAIN_TURN'))) {
+                  this.logger.log(`[RoomManager] Player ${activeId} in room ${id} disconnected for >5 mins. Forfeiting turn.`);
+                  room.disconnectedAt.delete(activeId);
+                  room.dispatch({ type: 'FORCE_END_TURN', playerId: activeId } as any);
+                } else if (room.gameType === 'catan') {
+                  this.logger.log(`[RoomManager] Player ${activeId} in room ${id} disconnected for >5 mins in ${state.turnPhase}. Advancing sub-phase.`);
+                  room.disconnectedAt.delete(activeId);
+                  room.dispatch({ type: 'FORCE_SUBPHASE_STEP', playerId: activeId } as any);
+                }
+              }
+            }
+          }
         }
       }
     }, CLEANUP_INTERVAL_MS);

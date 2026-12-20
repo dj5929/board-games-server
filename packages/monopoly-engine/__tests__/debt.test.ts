@@ -193,4 +193,21 @@ describe('Bankruptcy & Debt System', () => {
     // Turn should go to p3 (index 2)
     expect(result.data.nextState.currentPlayerIndex).toBe(2);
   });
+
+  it('DECLARE_BANKRUPTCY creates a bank debt instead of negative cash when creditor cannot pay mortgage interest', () => {
+    state.players[0].debt = { amount: 1000, to: p2, reason: 'Rent' };
+    state.players[0].money = 0;
+    state.players[1].money = 5; // Needs $20 for Boardwalk mortgage interest
+    state.ownership[propertyId('boardwalk')] = p1;
+    state.mortgagedProperties[propertyId('boardwalk')] = true;
+
+    const result = MonopolyEngine.reduce(state, { type: 'DECLARE_BANKRUPTCY', playerId: p1 }, mockRng);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+
+    const p2State = result.data.nextState.players[1]!;
+    expect(p2State.money).toBe(5);
+    expect(p2State.debt).toEqual({ amount: 20, to: 'BANK', reason: 'Mortgage Transfer Interest' });
+    expect(result.data.events.some(e => e.type === 'DEBT_INCURRED' && e.playerId === p2 && e.amount === 20)).toBe(true);
+  });
 });

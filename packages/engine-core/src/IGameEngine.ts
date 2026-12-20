@@ -20,4 +20,9 @@ export interface IGameEngine<
   // this so the server can broadcast a scrubbed view to each connection.
   // Returning the state unchanged is equivalent to not implementing it.
   getStateForPlayer?(currentState: Readonly<TState>, playerId: PlayerId): TState;
+
+  // Optional hint indicating `getStateForPlayer` produces an identical
+  // projection for every playerId (e.g. masking shared decks only), allowing
+  // the server to serialize once per broadcast instead of once per recipient.
+  readonly hasSharedProjection?: boolean;
 }

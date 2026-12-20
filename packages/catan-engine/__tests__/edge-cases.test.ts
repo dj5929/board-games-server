@@ -485,4 +485,39 @@ describe('CatanEngine - Edge Cases & Phase E Features', () => {
     expect(res.data.events.filter(e => e.type === 'LONGEST_ROAD_AWARDED')).toHaveLength(0);
   });
 
+  it('rejects invalid or unknown resource domains in both isValidAction and reduce', () => {
+    const rng = new DeterministicRNG([0.5]);
+    const state = initMainTurn([playerId('p1'), playerId('p2'), playerId('p3')], rng);
+    (state as any).players[0].resources = { WOOD: 5, BRICK: 5, SHEEP: 5, WHEAT: 5, ORE: 5 };
+    (state as any).players[0].developmentCards = [
+      { id: 'yop', type: 'YEAR_OF_PLENTY', boughtThisTurn: false },
+      { id: 'mono', type: 'MONOPOLY', boughtThisTurn: false }
+    ];
+
+    const badBankTrade = { type: 'TRADE_BANK', playerId: playerId('p1'), offerResource: 'FOO', requestResource: 'WOOD', amount: 1 } as any;
+    expect(CatanEngine.isValidAction(state, badBankTrade)).toBe(false);
+    expect(CatanEngine.reduce(state, badBankTrade, rng).success).toBe(false);
+
+    const sameBankTrade = { type: 'TRADE_BANK', playerId: playerId('p1'), offerResource: 'WOOD', requestResource: 'WOOD', amount: 1 } as any;
+    expect(CatanEngine.isValidAction(state, sameBankTrade)).toBe(false);
+    expect(CatanEngine.reduce(state, sameBankTrade, rng).success).toBe(false);
+
+    const badYop = { type: 'PLAY_YEAR_OF_PLENTY', playerId: playerId('p1'), resource1: 'DESERT', resource2: 'WOOD' } as any;
+    expect(CatanEngine.isValidAction(state, badYop)).toBe(false);
+    expect(CatanEngine.reduce(state, badYop, rng).success).toBe(false);
+
+    const badMonopoly = { type: 'PLAY_MONOPOLY', playerId: playerId('p1'), resource: 'FOO' } as any;
+    expect(CatanEngine.isValidAction(state, badMonopoly)).toBe(false);
+    expect(CatanEngine.reduce(state, badMonopoly, rng).success).toBe(false);
+
+    const badTrade = { type: 'PROPOSE_TRADE', playerId: playerId('p1'), toPlayerId: playerId('p2'), offer: { FOO: 1 }, request: { WOOD: 1 } } as any;
+    expect(CatanEngine.isValidAction(state, badTrade)).toBe(false);
+    expect(CatanEngine.reduce(state, badTrade, rng).success).toBe(false);
+
+    const discardState = { ...state, turnPhase: 'DISCARD_PHASE', pendingDiscards: { [playerId('p1')]: 2 } } as any;
+    const badDiscard = { type: 'DISCARD_RESOURCES', playerId: playerId('p1'), resources: { FOO: 2 } } as any;
+    expect(CatanEngine.isValidAction(discardState, badDiscard)).toBe(false);
+    expect(CatanEngine.reduce(discardState, badDiscard, rng).success).toBe(false);
+  });
+
 });

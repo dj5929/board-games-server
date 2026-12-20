@@ -6,6 +6,7 @@ import { SoundEngine } from '../utils/SoundEngine';
 import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
 import { RoomChat, type ChatMessage } from './RoomChat';
 import { RoomInvite } from './RoomInvite';
+import { useToasts } from '../hooks/useToasts';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 const WS_URL = API_URL.replace(/^http/, 'ws');
@@ -32,6 +33,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
   const [skipNotice, setSkipNotice] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [showChat, setShowChat] = useState(false);
+  const { toasts, addToast } = useToasts();
   const isSpectator = !!spectatorId;
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -53,7 +55,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
           setState(data.state);
         }
       } else if (data.type === 'ACTION_REJECTED') {
-        alert('Action Rejected: ' + data.reason);
+        addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
       } else if (data.type === 'EVENTS') {
         // Handle events like GAME_OVER, PLAYER_MOVED, etc.
         for (const ev of data.events) {
@@ -93,7 +95,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
       isActive = false;
       ws.close();
     };
-  }, [roomId, localPlayerIds]);
+  }, [roomId, localPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
 
   const dispatch = (action: any) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -181,12 +183,32 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
     );
   }
 
+  const toastOverlay = (
+    <div className="fixed bottom-6 right-6 flex flex-col gap-2 z-50 pointer-events-none">
+      {toasts.map(t => (
+        <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up">
+          {t.msg}
+        </div>
+      ))}
+    </div>
+  );
+
   if (!state) {
-    return <div className="text-xl text-gray-400 animate-pulse">Loading Scotland Yard...</div>;
+    return (
+      <>
+        <div className="text-xl text-gray-400 animate-pulse">Loading Scotland Yard...</div>
+        {toastOverlay}
+      </>
+    );
   }
 
   const activePlayer = state.players.find(p => p.id === state.activePlayerId);
   const isLocalActive = activePlayer && localPlayerIds.includes(activePlayer.id);
+  const effectiveGameOver = gameOver ?? (
+    state.status === 'FINISHED' && state.winner
+      ? { winner: state.winner, reason: state.winner === 'MR_X' ? 'Mr. X wins!' : 'Detectives win!' }
+      : null
+  );
 
   return (
     <>
@@ -381,16 +403,16 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
         />
       )}
 
-      {gameOver && (
+      {effectiveGameOver && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
           <div className="bg-gray-900 border-2 border-yellow-500 p-8 md:p-12 rounded-3xl shadow-2xl max-w-lg w-full text-center">
             <h1 className="text-4xl md:text-5xl font-black uppercase tracking-widest mb-4 text-yellow-400">
               Game Over
             </h1>
             <p className="text-2xl font-bold mb-2">
-              {gameOver.winner === 'MR_X' ? 'Mr. X Wins!' : 'Detectives Win!'}
+              {effectiveGameOver.winner === 'MR_X' ? 'Mr. X Wins!' : 'Detectives Win!'}
             </p>
-            <p className="text-gray-400 mb-8">{gameOver.reason}</p>
+            <p className="text-gray-400 mb-8">{effectiveGameOver.reason}</p>
             {!isSpectator && (
               <button
                 onClick={handleRematch}
@@ -408,6 +430,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
           </div>
         </div>
       )}
+      {toastOverlay}
     </>
   );
 }

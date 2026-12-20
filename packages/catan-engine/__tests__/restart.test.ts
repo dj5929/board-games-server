@@ -3,6 +3,7 @@ import { CatanEngine } from '../src/CatanEngine';
 import { playerId, type PlayerId } from '@packages/engine-core';
 import { DeterministicRNG } from '@packages/engine-core/test/helpers';
 import type { ICatanAction, ICatanState } from '../src/types';
+import type { IGameEvent, IStateTransition, Result } from '@packages/engine-core';
 
 function initMainTurn(ids: PlayerId[], rng: { next: () => number }): ICatanState {
   const state = CatanEngine.getInitialState(ids, rng);
@@ -15,10 +16,12 @@ function initMainTurn(ids: PlayerId[], rng: { next: () => number }): ICatanState
   };
 }
 
-function reduceHelper(state: ICatanState, action: ICatanAction, rng: { next: () => number }): any {
-  const result = CatanEngine.reduce(state, action, rng);
-  // allow callers to assert on result.success
-  return result;
+function reduceHelper(
+  state: ICatanState,
+  action: ICatanAction,
+  rng: { next: () => number }
+): Result<IStateTransition<ICatanState, IGameEvent>, string> {
+  return CatanEngine.reduce(state, action, rng);
 }
 
 describe('CatanEngine - RESTART_GAME (Phase 41 rematch)', () => {
@@ -54,7 +57,7 @@ describe('CatanEngine - RESTART_GAME (Phase 41 rematch)', () => {
     expect(next.winner).toBeNull();
     expect(next.devCardDeck.length).toBe(25);
     expect(result.data.events).toHaveLength(1);
-    expect(result.data.events[0].type).toBe('GAME_RESTARTED');
+    expect(result.data.events[0]?.type).toBe('GAME_RESTARTED');
   });
 
   it('should allow RESTART_GAME from any player, not just the active one', () => {

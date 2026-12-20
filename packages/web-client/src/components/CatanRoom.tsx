@@ -176,6 +176,9 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
         setChatMessages(Array.isArray(data.messages) ? data.messages : []);
       } else if (data.type === 'CHAT_MESSAGE') {
         setChatMessages(prev => [...prev, data.message]);
+      } else if (data.type === 'ACTION_REJECTED') {
+        addToast(`Action rejected: ${data.error}`);
+        setBuildMode(null);
       } else if (data.type === 'ERROR') {
         setError(data.error);
         addToast(`Error: ${data.error}`);
@@ -191,7 +194,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       isActive = false;
       ws.close();
     };
-  }, [roomId, localPlayerIds]);
+  }, [roomId, localPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
 
   const isPlacementPhase = state?.turnPhase === 'INITIAL_PLACEMENT_1' || state?.turnPhase === 'INITIAL_PLACEMENT_2';
   const placementBuildMode = isPlacementPhase

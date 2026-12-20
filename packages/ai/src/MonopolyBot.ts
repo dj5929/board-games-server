@@ -51,7 +51,7 @@ export class MonopolyBot implements IBotStrategy<IMonopolyState, MonopolyAction>
     if (state.activeTrade) {
       if (state.activeTrade.toPlayerId === pid) {
         return [
-          this.tradeIsFavorable(state.activeTrade)
+          this.tradeIsFavorable(state.activeTrade) && this.canCoverTradeCash(state, state.activeTrade)
             ? { type: 'ACCEPT_TRADE', playerId: pid }
             : { type: 'REJECT_TRADE', playerId: pid },
         ];
@@ -161,5 +161,26 @@ export class MonopolyBot implements IBotStrategy<IMonopolyState, MonopolyAction>
     const gain = trade.offeredMoney + trade.offeredProperties.reduce((sum, id) => sum + (spaceById.get(id)?.price ?? 0), 0);
     const cost = trade.requestedMoney + trade.requestedProperties.reduce((sum, id) => sum + (spaceById.get(id)?.price ?? 0), 0);
     return gain > cost;
+  }
+
+  private canCoverTradeCash(state: IMonopolyState, trade: NonNullable<IMonopolyState['activeTrade']>): boolean {
+    const fromPlayer = state.players.find(p => p.id === trade.fromPlayerId);
+    const toPlayer = state.players.find(p => p.id === trade.toPlayerId);
+    if (!fromPlayer || !toPlayer) return false;
+    if (fromPlayer.money < trade.offeredMoney || toPlayer.money < trade.requestedMoney) return false;
+
+    const mortgageInterest = (propIds: readonly PropertyId[]) =>
+      propIds.reduce((sum, propId) => {
+        if (!state.mortgagedProperties[propId]) return sum;
+        const price = spaceById.get(propId)?.price ?? 0;
+        return sum + Math.ceil(Math.floor(price / 2) * 0.1);
+      }, 0);
+
+    const toInterest = mortgageInterest(trade.offeredProperties);
+    const fromInterest = mortgageInterest(trade.requestedProperties);
+    return (
+      fromPlayer.money - trade.offeredMoney + trade.requestedMoney >= fromInterest &&
+      toPlayer.money - trade.requestedMoney + trade.offeredMoney >= toInterest
+    );
   }
 }

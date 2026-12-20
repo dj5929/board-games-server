@@ -1,20 +1,23 @@
 # Project Mission & Tech Stack
-We are building a highly performant, browser-based multiplayer board game platform. 
+A high-performance, browser-based multiplayer board game platform.
 * **Language:** TypeScript (Strict Mode) / Node.js
-* **Backend:** Fastify, WebSockets (`ws` or `socket.io`)
-* **Core Engine:** Pure, immutable state-reducer functions (No side effects)
-* **Frontend:** React, Vite, Tailwind CSS, HTML5 Canvas/SVG for boards
-* **Validation:** Zod (for validating all WebSocket payloads and actions)
-* **Testing:** Vitest (Aiming for 100% coverage on engine state transitions)
+* **Backend:** Fastify 5, `@fastify/websocket`, Redis (`ioredis`)
+* **Core Engines:** Pure, immutable state-reducer functions (zero side effects)
+* **AI:** Pluggable server-side bot strategies (`@packages/ai`)
+* **Frontend:** React 19, Vite 8, Tailwind CSS 4, SVG/CSS boards
+* **Validation:** Zod 4 (per-game WebSocket action schemas on server)
+* **Testing:** Vitest 4 + `@vitest/coverage-v8` + Puppeteer E2E (`ui-tests/`)
 
 ## Project Structure (Monorepo)
-Follow this structure when creating files:
 ```text
 .
 ├── packages/
-│   ├── engine-core/              # Abstract game interfaces and room primitives
-│   ├── monopoly-engine/          # Monopoly-specific state machine and rules
-│   ├── catan-engine/             # Catan-specific state machine and rules
-│   ├── server/                   # WebSocket server & room management
-│   └── web-client/               # React UI, Lobbies, and Game Boards
+│   ├── engine-core/            # Shared interfaces, RNG contract, game configs
+│   ├── monopoly-engine/        # Monopoly state machine and rules
+│   ├── catan-engine/           # Catan state machine and rules
+│   ├── scotland-yard-engine/   # Scotland Yard state machine and graph
+│   ├── ai/                     # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot)
+│   ├── server/                 # Fastify + WS server, rooms, persistence, BotController
+│   └── web-client/             # React UI, Lobby, and Game Rooms
+└── ui-tests/                   # Puppeteer E2E browser scripts
 ```

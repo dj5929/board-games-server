@@ -135,4 +135,16 @@ describe('Scotland Yard Engine Core', () => {
      expect(moveEvents.length).toBe(2);
      expect(nextState.activePlayerId).toBe('det1');
   });
+
+  it('rejects unknown or prototype-key ticketType without throwing', () => {
+     const state = ScotlandYardEngine.getInitialState(players, dummyRng);
+     const badMove = {
+       type: 'MOVE',
+       playerId: playerId('mrX'),
+       payload: { targetNode: 46, ticketType: 'toString' }
+     } as any;
+
+     expect(ScotlandYardEngine.isValidAction(state, badMove)).toBe(false);
+     expect(ScotlandYardEngine.reduce(state, badMove, dummyRng).success).toBe(false);
+  });
 });

@@ -2,6 +2,20 @@ import { playerId, GAME_CONFIGS, type IGameEngine, type IRandomProvider, type Re
 import type { ICatanState, ICatanAction, ICatanEvent, CatanPlayer, ResourceType, Hex, Vertex, Edge, DevCardType } from './types';
 import { generateBoard, boardGraph } from './board';
 
+type TradeableResource = Exclude<ResourceType, 'DESERT'>;
+const VALID_RESOURCES = new Set<string>(['WOOD', 'BRICK', 'SHEEP', 'WHEAT', 'ORE']);
+
+function isValidResource(resource: string): resource is TradeableResource {
+  return VALID_RESOURCES.has(resource);
+}
+
+function isValidResourceMap(resources: Record<string, number> | undefined | null): boolean {
+  if (!resources || typeof resources !== 'object') return false;
+  return Object.entries(resources).every(([res, count]) =>
+    isValidResource(res) && typeof count === 'number' && Number.isInteger(count) && count >= 0
+  );
+}
+
 // Helper type to allow mutating the cloned state in reduce
 type MutableCatanState = {
   -readonly [P in keyof ICatanState]:
@@ -60,6 +74,40 @@ function calculateLongestRoad(playerId: PlayerId, board: ICatanState['board']): 
   }
   
   return maxLength;
+}
+
+function isLegalInitialVertex(board: ICatanState['board'], vertexId: string): boolean {
+  const vertex = board.vertices[vertexId];
+  if (!vertex || vertex.building) return false;
+  const adjacentVertices = boardGraph.vertices[vertexId]?.adjacentVertices ?? [];
+  return !adjacentVertices.some(adj => board.vertices[adj]?.building);
+}
+
+function advanceInitialPlacement(nextState: MutableCatanState, currentState: Readonly<ICatanState>) {
+  const order = [...currentState.placementOrder];
+  const nextIndex = currentState.placementIndex + 1;
+  let nextOrder = order;
+  let nextPlacementIndex = nextIndex;
+  let nextPlayerId: PlayerId;
+
+  if (nextIndex < order.length) {
+    nextPlayerId = order[nextIndex]!;
+  } else if (currentState.turnPhase === 'INITIAL_PLACEMENT_1') {
+    nextOrder = [...order].reverse();
+    nextPlacementIndex = 0;
+    nextPlayerId = nextOrder[0]!;
+    nextState.turnPhase = 'INITIAL_PLACEMENT_2';
+  } else {
+    nextPlacementIndex = 0;
+    nextPlayerId = order[0]!;
+    nextState.turnPhase = 'MAIN_TURN';
+  }
+
+  nextState.placementOrder = nextOrder;
+  nextState.placementIndex = nextPlacementIndex;
+  nextState.placementStep = 'SETTLEMENT';
+  nextState.pendingRoadVertex = null;
+  nextState.activePlayerId = nextPlayerId;
 }
 
 // Checks whether an edge is connected to an existing network owned by the player,
@@ -265,6 +313,9 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
     switch (action.type) {
       case 'RESTART_GAME': {
+        if (!currentState.players.some(p => p.id === action.playerId)) {
+          return { success: false, error: 'Player not found' };
+        }
         // Rematch: rebuild a fresh game from the same player order. Short-circuits
         // before any board mutation, so it also works right after game over.
         const playerIds = nextState.players.map(p => p.id);
@@ -387,32 +438,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         }
 
         ensureBoard().edges[edgeId] = { ...edge, owner: action.playerId };
-
-        const order = [...currentState.placementOrder];
-        const nextIndex = currentState.placementIndex + 1;
-        let nextOrder = order;
-        let nextPlacementIndex = nextIndex;
-        let nextPlayerId: PlayerId;
-        let pendingRoadVertex: string | null = null;
-
-        if (nextIndex < order.length) {
-          nextPlayerId = order[nextIndex]!;
-        } else if (currentState.turnPhase === 'INITIAL_PLACEMENT_1') {
-          nextOrder = [...order].reverse();
-          nextPlacementIndex = 0;
-          nextPlayerId = nextOrder[0]!;
-          nextState.turnPhase = 'INITIAL_PLACEMENT_2';
-        } else {
-          nextPlacementIndex = 0;
-          nextPlayerId = order[0]!;
-          nextState.turnPhase = 'MAIN_TURN';
-        }
-
-        nextState.placementOrder = nextOrder;
-        nextState.placementIndex = nextPlacementIndex;
-        nextState.placementStep = 'SETTLEMENT';
-        nextState.pendingRoadVertex = pendingRoadVertex;
-        nextState.activePlayerId = nextPlayerId;
+        advanceInitialPlacement(nextState, currentState);
 
         events.push({ type: 'ROAD_BUILT', playerId: action.playerId, edgeId });
         checkWinConditionAndAwards(nextState, events);
@@ -421,6 +447,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'DISCARD_RESOURCES': {
         if (currentState.turnPhase !== 'DISCARD_PHASE') return { success: false, error: 'Not in discard phase' };
+        if (!isValidResourceMap(action.resources)) return { success: false, error: 'Invalid resource type or amount' };
         
         const requiredAmount = currentState.pendingDiscards[action.playerId];
         if (!requiredAmount) return { success: false, error: 'You do not need to discard' };
@@ -432,11 +459,12 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         if (playerIndex === -1) return { success: false, error: 'Invalid player' };
         const player = nextPlayers[playerIndex]!;
         
-        for (const res of Object.keys(action.resources) as (keyof typeof action.resources)[]) {
-          if (player.resources[res] < action.resources[res]) {
+        for (const res of Object.keys(action.resources) as TradeableResource[]) {
+          const count = action.resources[res] ?? 0;
+          if (player.resources[res] < count) {
             return { success: false, error: `Not enough ${res} to discard` };
           }
-          player.resources[res] -= action.resources[res];
+          player.resources[res] -= count;
         }
         
         delete nextState.pendingDiscards[action.playerId];
@@ -613,10 +641,17 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'TRADE_BANK': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
+        if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot trade now' };
         
         const { offerResource, requestResource, amount } = action;
-        if (amount <= 0) return { success: false, error: 'Invalid amount' };
+        if (!Number.isInteger(amount) || amount <= 0) return { success: false, error: 'Invalid amount' };
         if (offerResource === 'DESERT' || requestResource === 'DESERT') return { success: false, error: 'Cannot trade desert' };
+        if (!isValidResource(offerResource) || !isValidResource(requestResource)) {
+          return { success: false, error: 'Invalid resource type' };
+        }
+        if (offerResource === requestResource) {
+          return { success: false, error: 'Cannot trade matching resources' };
+        }
         
         // Find best exchange rate for offerResource
         let bestRate = 4;
@@ -653,11 +688,16 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'PROPOSE_TRADE': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
+        if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot trade now' };
         if (action.playerId === action.toPlayerId) return { success: false, error: 'Cannot trade with yourself' };
+        if (!nextPlayers.some(p => p.id === action.toPlayerId)) return { success: false, error: 'Invalid recipient' };
+        if (!isValidResourceMap(action.offer) || !isValidResourceMap(action.request)) {
+          return { success: false, error: 'Invalid resource type or amount' };
+        }
         
         // Validate offer
-        for (const res of Object.keys(action.offer) as (keyof typeof action.offer)[]) {
-          if (activePlayer.resources[res] < action.offer[res]) {
+        for (const res of Object.keys(action.offer) as TradeableResource[]) {
+          if (activePlayer.resources[res] < (action.offer[res] ?? 0)) {
             return { success: false, error: `Not enough ${res}` };
           }
         }
@@ -805,7 +845,11 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'PLAY_YEAR_OF_PLENTY': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
+        if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot play development card now' };
         if (currentState.playedDevCardThisTurn) return { success: false, error: 'Already played a development card this turn' };
+        if (!isValidResource(action.resource1) || !isValidResource(action.resource2)) {
+          return { success: false, error: 'Invalid resource type' };
+        }
         const cardIndex = activePlayer.developmentCards.findIndex(c => c.type === 'YEAR_OF_PLENTY' && !c.boughtThisTurn);
         if (cardIndex === -1) return { success: false, error: 'No playable Year of Plenty card' };
 
@@ -822,7 +866,11 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'PLAY_MONOPOLY': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
+        if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot play development card now' };
         if (currentState.playedDevCardThisTurn) return { success: false, error: 'Already played a development card this turn' };
+        if (!isValidResource(action.resource)) {
+          return { success: false, error: 'Invalid resource type' };
+        }
         const cardIndex = activePlayer.developmentCards.findIndex(c => c.type === 'MONOPOLY' && !c.boughtThisTurn);
         if (cardIndex === -1) return { success: false, error: 'No playable Monopoly card' };
 
@@ -849,6 +897,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'PLAY_ROAD_BUILDING': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
+        if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot play development card now' };
         if (currentState.playedDevCardThisTurn) return { success: false, error: 'Already played a development card this turn' };
         const cardIndex = activePlayer.developmentCards.findIndex(c => c.type === 'ROAD_BUILDING' && !c.boughtThisTurn);
         if (cardIndex === -1) return { success: false, error: 'No playable Road Building card' };
@@ -965,6 +1014,84 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         return { success: true, data: { nextState, events } };
       }
 
+      // System-initiated timeout for stalled mandatory sub-phases and initial placement.
+      // Explicit AFK policies:
+      // - DISCARD_PHASE: drops highest-count resources first (descending by hand count).
+      // - ROBBER_PLACEMENT: moves robber to the Desert if available (else first non-robber hex) without stealing.
+      // - INITIAL_PLACEMENT_*: places on the first legal vertex with an open adjacent edge, then attaches a road.
+      case 'FORCE_SUBPHASE_STEP': {
+        if (currentState.turnPhase === 'MAIN_TURN') {
+          return { success: false, error: 'Use FORCE_END_TURN during MAIN_TURN' };
+        }
+
+        if (currentState.turnPhase === 'DISCARD_PHASE') {
+          const requiredAmount = currentState.pendingDiscards[action.playerId];
+          if (!requiredAmount) return { success: false, error: 'Player does not need to discard' };
+          const player = nextPlayers.find(p => p.id === action.playerId);
+          if (!player) return { success: false, error: 'Invalid player' };
+
+          let remaining = requiredAmount;
+          const orderedRes = (Object.keys(player.resources) as TradeableResource[])
+            .sort((a, b) => player.resources[b] - player.resources[a]);
+          for (const res of orderedRes) {
+            if (remaining <= 0) break;
+            const drop = Math.min(player.resources[res], remaining);
+            player.resources[res] -= drop;
+            remaining -= drop;
+          }
+
+          delete nextState.pendingDiscards[action.playerId];
+          events.push({ type: 'RESOURCES_DISCARDED', playerId: action.playerId, amount: requiredAmount - remaining });
+          if (Object.keys(nextState.pendingDiscards).length === 0) {
+            nextState.turnPhase = 'ROBBER_PLACEMENT';
+          }
+          return { success: true, data: { nextState, events } };
+        }
+
+        if (action.playerId !== currentState.activePlayerId) {
+          return { success: false, error: 'Not your turn' };
+        }
+
+        if (currentState.turnPhase === 'ROBBER_PLACEMENT') {
+          const candidates = nextBoard.hexes.filter(h => !h.hasRobber);
+          const targetHex = candidates.find(h => h.resource === 'DESERT') ?? candidates[0];
+          if (!targetHex) return { success: false, error: 'No valid robber hex' };
+
+          const oldHexIndex = nextBoard.hexes.findIndex(h => h.hasRobber);
+          if (oldHexIndex !== -1) {
+            ensureBoard().hexes[oldHexIndex] = { ...nextBoard.hexes[oldHexIndex]!, hasRobber: false };
+          }
+          const newHexIndex = nextBoard.hexes.findIndex(h => h.id === targetHex.id);
+          ensureBoard().hexes[newHexIndex] = { ...nextBoard.hexes[newHexIndex]!, hasRobber: true };
+          nextState.turnPhase = 'MAIN_TURN';
+          events.push({ type: 'ROBBER_MOVED', playerId: action.playerId, hexId: targetHex.id });
+          return { success: true, data: { nextState, events } };
+        }
+
+        // INITIAL_PLACEMENT_1 / INITIAL_PLACEMENT_2
+        let anchorVertex = currentState.pendingRoadVertex;
+        if (currentState.placementStep === 'SETTLEMENT') {
+          const vertexId = Object.keys(nextBoard.vertices).find(vId =>
+            isLegalInitialVertex(nextBoard, vId) &&
+            (boardGraph.vertices[vId]?.adjacentEdges ?? []).some(eId => !nextBoard.edges[eId]?.owner)
+          );
+          if (!vertexId) return { success: false, error: 'No legal initial vertex' };
+          ensureBoard().vertices[vertexId] = { ...nextBoard.vertices[vertexId]!, owner: action.playerId, building: 'SETTLEMENT' };
+          events.push({ type: 'SETTLEMENT_BUILT', playerId: action.playerId, vertexId });
+          anchorVertex = vertexId;
+        }
+
+        if (!anchorVertex) return { success: false, error: 'No settlement to attach road to' };
+        const roadEdgeId = (boardGraph.vertices[anchorVertex]?.adjacentEdges ?? []).find(eId => !nextBoard.edges[eId]?.owner);
+        if (!roadEdgeId) return { success: false, error: 'No legal initial road' };
+        ensureBoard().edges[roadEdgeId] = { ...nextBoard.edges[roadEdgeId]!, owner: action.playerId };
+        events.push({ type: 'ROAD_BUILT', playerId: action.playerId, edgeId: roadEdgeId });
+
+        advanceInitialPlacement(nextState, currentState);
+        checkWinConditionAndAwards(nextState, events);
+        return { success: true, data: { nextState, events } };
+      }
+
       default:
         return { success: false, error: 'Unknown action type' };
     }
@@ -972,12 +1099,20 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
   isValidAction(currentState: Readonly<ICatanState>, action: Readonly<ICatanAction>): boolean {
     // Rematch is always legal (works from any seat and even after game over).
-    if (action.type === 'RESTART_GAME') return true;
+    if (action.type === 'RESTART_GAME') return currentState.players.some(p => p.id === action.playerId);
     if (currentState.status === 'FINISHED') return false;
     
     // DISCARD_RESOURCES can be sent by any player who needs to discard
     if (action.type === 'DISCARD_RESOURCES') {
-      return !!currentState.pendingDiscards[action.playerId];
+      return !!currentState.pendingDiscards[action.playerId]
+        && isValidResourceMap(action.resources);
+    }
+
+    if (action.type === 'FORCE_SUBPHASE_STEP') {
+      if (currentState.turnPhase === 'DISCARD_PHASE') {
+        return !!currentState.pendingDiscards[action.playerId];
+      }
+      return currentState.turnPhase !== 'MAIN_TURN' && action.playerId === currentState.activePlayerId;
     }
     
     // ACCEPT_TRADE / REJECT_TRADE can be sent by the trade recipient
@@ -1003,16 +1138,34 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
       case 'BUILD_SETTLEMENT':
       case 'BUILD_ROAD':
       case 'UPGRADE_CITY':
-      case 'TRADE_BANK':
       case 'BUY_DEV_CARD':
-      case 'PROPOSE_TRADE':
       case 'CANCEL_TRADE':
         return currentState.turnPhase === 'MAIN_TURN';
+      case 'TRADE_BANK':
+        return currentState.turnPhase === 'MAIN_TURN'
+          && isValidResource(action.offerResource)
+          && isValidResource(action.requestResource)
+          && action.offerResource !== action.requestResource
+          && Number.isInteger(action.amount)
+          && action.amount > 0;
+      case 'PROPOSE_TRADE':
+        return currentState.turnPhase === 'MAIN_TURN'
+          && action.playerId !== action.toPlayerId
+          && currentState.players.some(p => p.id === action.toPlayerId)
+          && isValidResourceMap(action.offer)
+          && isValidResourceMap(action.request);
       case 'PLAY_KNIGHT':
-      case 'PLAY_YEAR_OF_PLENTY':
-      case 'PLAY_MONOPOLY':
       case 'PLAY_ROAD_BUILDING':
         return currentState.turnPhase === 'MAIN_TURN' && !currentState.playedDevCardThisTurn;
+      case 'PLAY_YEAR_OF_PLENTY':
+        return currentState.turnPhase === 'MAIN_TURN'
+          && !currentState.playedDevCardThisTurn
+          && isValidResource(action.resource1)
+          && isValidResource(action.resource2);
+      case 'PLAY_MONOPOLY':
+        return currentState.turnPhase === 'MAIN_TURN'
+          && !currentState.playedDevCardThisTurn
+          && isValidResource(action.resource);
       case 'END_TURN':
         return currentState.turnPhase === 'MAIN_TURN' && currentState.hasRolled;
       case 'FORCE_END_TURN':

@@ -95,4 +95,24 @@ describe('PubSubManager', () => {
     await publisherA.destroy();
     await subscriberB.destroy();
   });
+
+  it('preserves Infinity values across Redis Pub/Sub via redisReplacer/redisReviver', async () => {
+    const sharedA = makeClient();
+    const sharedB = makeClient();
+    const publisherA = new PubSubManager(sharedA, makeClient());
+    const subscriberB = new PubSubManager(makeClient(), sharedB);
+
+    const received: any[] = [];
+    subscriberB.subscribe('room-inf', msg => received.push(msg));
+
+    await new Promise(r => setTimeout(r, 20));
+    publisherA.publish('room-inf', { state: { bankMoney: Infinity } });
+    await new Promise(r => setTimeout(r, 30));
+
+    expect(received).toHaveLength(1);
+    expect(received[0].state.bankMoney).toBe(Infinity);
+
+    await publisherA.destroy();
+    await subscriberB.destroy();
+  });
 });

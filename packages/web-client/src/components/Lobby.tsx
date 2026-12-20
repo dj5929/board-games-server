@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { GAME_CONFIGS, type GameType } from '@packages/engine-core';
-import { inviteLink, copyText } from './RoomInvite';
+import { inviteLink, copyText } from '../utils/invite';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 const ROOM_POLL_MS = 5000;
@@ -47,6 +47,13 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
   const [isPublic, setIsPublic] = useState(true);
   const [roomFilter, setRoomFilter] = useState<'all' | GameType>('all');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Live public-room directory. Polled so the Lobby reflects joiners leaving,
   // games starting, and newly created rooms without a separate push channel.
@@ -165,9 +172,11 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
   };
 
   const copyInvite = async (code: string) => {
-    await copyText(inviteLink(code));
+    const ok = await copyText(inviteLink(code));
+    if (!ok) return;
     setCopiedCode(code);
-    window.setTimeout(() => setCopiedCode(prev => (prev === code ? null : prev)), 1500);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedCode(prev => (prev === code ? null : prev)), 1500);
   };
 
   return (

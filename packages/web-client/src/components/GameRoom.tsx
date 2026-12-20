@@ -161,6 +161,8 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
         setChatMessages(Array.isArray(data.messages) ? data.messages : []);
       } else if (data.type === 'CHAT_MESSAGE') {
         setChatMessages(prev => [...prev, data.message]);
+      } else if (data.type === 'ACTION_REJECTED') {
+        addToast(`Action rejected: ${data.error}`);
       } else if (data.type === 'ERROR') {
         setError(data.error);
       }
@@ -174,28 +176,30 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
 
     return () => {
       isActive = false;
+      if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
       ws.close();
     };
-  }, [roomId, localPlayerIds]);
+  }, [roomId, localPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const currentTurnPlayerId = state?.players[state.currentPlayerIndex]?.id;
   useEffect(() => {
-    if (state && localPlayerIds.includes(state.players[state.currentPlayerIndex].id)) {
+    if (currentTurnPlayerId && localPlayerIds.includes(currentTurnPlayerId)) {
       SoundEngine.playTurnChime();
     }
-  }, [state?.currentPlayerIndex, localPlayerIds]);
+  }, [currentTurnPlayerId, localPlayerIds]);
 
   // Use the active player's ID for all dispatched actions when it's our turn
   const activePlayerId = state ? state.players[state.currentPlayerIndex].id : '';
 
   // Derived data memoized so renders don't re-scan ownership / re-find spaces.
   // Active player's owned property cards:
+  const ownership = state?.ownership;
   const myPropertyList = useMemo(() => {
-    if (!state?.ownership) return [];
-    return Object.entries(state.ownership)
+    if (!ownership) return [];
+    return Object.entries(ownership)
       .filter(([, ownerId]) => ownerId === activePlayerId)
       .map(([propId]) => ({ propId, name: BOARD_SPACES.find(s => s.id === propId)?.name }));
-  }, [state?.ownership, activePlayerId]);
+  }, [ownership, activePlayerId]);
 
   // Event log is stored oldest-first; reverse once per log change for display.
   const reversedEventLog = useMemo(() => [...eventLog].reverse(), [eventLog]);

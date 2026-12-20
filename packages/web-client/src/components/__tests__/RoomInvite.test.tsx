@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { RoomInvite, inviteLink } from '../RoomInvite';
+import { RoomInvite } from '../RoomInvite';
+import { inviteLink } from '../../utils/invite';
 
 describe('RoomInvite', () => {
   it('renders the room code and handles copy (Phase 40)', async () => {

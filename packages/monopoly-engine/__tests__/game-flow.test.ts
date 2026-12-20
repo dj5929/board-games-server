@@ -493,11 +493,11 @@ describe('MonopolyEngine - Trading', () => {
   });
 
   it('fails ACCEPT_TRADE when the proposer can no longer pay the offered money', () => {
-    (state as any).players[0].money = 50;
     state = apply(state, {
       type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
       offeredProperties: [], requestedProperties: [], offeredMoney: 100, requestedMoney: 0
     }, rng);
+    (state as any).players[0].money = 50;
 
     const res = MonopolyEngine.reduce(state, { type: 'ACCEPT_TRADE', playerId: p2 }, rng);
     expect(res.success).toBe(false);
@@ -505,11 +505,11 @@ describe('MonopolyEngine - Trading', () => {
   });
 
   it('fails ACCEPT_TRADE when the recipient cannot pay the requested money', () => {
-    (state as any).players[1].money = 50;
     state = apply(state, {
       type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
       offeredProperties: [], requestedProperties: [], offeredMoney: 0, requestedMoney: 100
     }, rng);
+    (state as any).players[1].money = 50;
 
     const res = MonopolyEngine.reduce(state, { type: 'ACCEPT_TRADE', playerId: p2 }, rng);
     expect(res.success).toBe(false);
@@ -550,6 +550,54 @@ describe('MonopolyEngine - Trading', () => {
     expect(res.data.nextState.ownership[propertyId('boardwalk')]).toBe(p1);
     expect(res.data.nextState.mortgagedProperties[propertyId('boardwalk')]).toBe(true);
     expect(res.data.nextState.players[0]!.money).toBe(1480); // 1500 - 20 interest
+  });
+
+  it('rejects ACCEPT_TRADE when recipient or proposer cannot cover 10% mortgage interest without going negative', () => {
+    (state as any).ownership[propertyId('boardwalk')] = p1;
+    (state as any).mortgagedProperties[propertyId('boardwalk')] = true; // 10% of 200 = $20 interest
+    (state as any).players[1].money = 10;
+
+    state = apply(state, {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [propertyId('boardwalk')], requestedProperties: [],
+      offeredMoney: 0, requestedMoney: 0
+    }, rng);
+
+    let res = MonopolyEngine.reduce(state, { type: 'ACCEPT_TRADE', playerId: p2 }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('INSUFFICIENT_FUNDS');
+    expect(state.players[1]!.money).toBe(10);
+
+    // Also reject when proposer receives a mortgaged property they cannot cover interest on
+    const state2 = clearDecks(MonopolyEngine.getInitialState([p1, p2], rng));
+    (state2 as any).ownership[propertyId('boardwalk')] = p2;
+    (state2 as any).mortgagedProperties[propertyId('boardwalk')] = true;
+    const proposed = apply(state2, {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [], requestedProperties: [propertyId('boardwalk')],
+      offeredMoney: 0, requestedMoney: 0
+    }, rng);
+    (proposed as any).players[0].money = 10;
+
+    res = MonopolyEngine.reduce(proposed, { type: 'ACCEPT_TRADE', playerId: p2 }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('PROPOSER_INSUFFICIENT_FUNDS');
+  });
+
+  it('rejects PROPOSE_TRADE when proposer cannot cover 10% mortgage transfer interest on requested properties', () => {
+    (state as any).ownership[propertyId('boardwalk')] = p2;
+    (state as any).mortgagedProperties[propertyId('boardwalk')] = true; // $20 interest
+    (state as any).players[0].money = 10;
+
+    const action: MonopolyAction = {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [], requestedProperties: [propertyId('boardwalk')],
+      offeredMoney: 0, requestedMoney: 0
+    };
+    expect(MonopolyEngine.isValidAction(state, action)).toBe(false);
+    const res = MonopolyEngine.reduce(state, action, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('INSUFFICIENT_FUNDS');
   });
 });
 
@@ -889,6 +937,73 @@ describe('MonopolyEngine - Reduce Guards', () => {
     res = MonopolyEngine.reduce(state, { type: 'SELL_HOUSE', playerId: p1, propertyId: propertyId('mediterranean') }, rng);
     expect(res.success).toBe(false);
     if (!res.success) expect(res.error).toBe('NO_BUILDINGS');
+  });
+
+  it('returns explicit errors for invalid trade proposals and missing/wrong-actor trade actions', () => {
+    // Self-trade rejected in both isValidAction and reduce
+    const selfTrade: MonopolyAction = {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p1,
+      offeredProperties: [], requestedProperties: [], offeredMoney: 0, requestedMoney: 0
+    };
+    expect(MonopolyEngine.isValidAction(state, selfTrade)).toBe(false);
+    let res = MonopolyEngine.reduce(state, selfTrade, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('SELF_TRADE');
+
+    // Negative money, unowned property, duplicate property rejected in reduce
+    res = MonopolyEngine.reduce(state, {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [], requestedProperties: [], offeredMoney: -10, requestedMoney: 0
+    }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('INVALID_AMOUNT');
+
+    res = MonopolyEngine.reduce(state, {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [propertyId('boardwalk')], requestedProperties: [], offeredMoney: 0, requestedMoney: 0
+    }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('NOT_OWNER');
+
+    (state as any).ownership[propertyId('boardwalk')] = p1;
+    res = MonopolyEngine.reduce(state, {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [propertyId('boardwalk'), propertyId('boardwalk')], requestedProperties: [], offeredMoney: 0, requestedMoney: 0
+    }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('DUPLICATE_PROPERTY');
+
+    // ACCEPT/REJECT/CANCEL with no active trade return explicit errors
+    for (const action of [
+      { type: 'ACCEPT_TRADE', playerId: p1 },
+      { type: 'REJECT_TRADE', playerId: p1 },
+      { type: 'CANCEL_TRADE', playerId: p1 },
+    ] as const) {
+      res = MonopolyEngine.reduce(state, action, rng);
+      expect(res.success).toBe(false);
+      if (!res.success) expect(res.error).toBe('NO_ACTIVE_TRADE');
+    }
+
+    // Active trade: proposer cannot accept or reject, recipient cannot cancel, second proposal blocked
+    const proposed = apply(state, {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [propertyId('boardwalk')], requestedProperties: [], offeredMoney: 0, requestedMoney: 0
+    }, rng);
+
+    res = MonopolyEngine.reduce(proposed, { type: 'ACCEPT_TRADE', playerId: p1 }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('NOT_TRADE_RECIPIENT');
+
+    res = MonopolyEngine.reduce(proposed, { type: 'REJECT_TRADE', playerId: p1 }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('NOT_TRADE_RECIPIENT');
+
+    res = MonopolyEngine.reduce(proposed, {
+      type: 'PROPOSE_TRADE', playerId: p1, toPlayerId: p2,
+      offeredProperties: [], requestedProperties: [], offeredMoney: 0, requestedMoney: 0
+    }, rng);
+    expect(res.success).toBe(false);
+    if (!res.success) expect(res.error).toBe('TRADE_ALREADY_ACTIVE');
   });
 });
 

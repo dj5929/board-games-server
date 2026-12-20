@@ -3,6 +3,7 @@ import { RoomManager } from '../src/RoomManager';
 import { Room } from '../src/Room';
 import { RedisStore, redisReplacer } from '../src/RedisStore';
 import { MonopolyEngine } from '@packages/monopoly-engine';
+import { CatanEngine } from '@packages/catan-engine';
 
 function makeRoom(id: string, isHotSeat = false) {
   return new Room(id, 'monopoly', MonopolyEngine as any, { next: () => 0.5 }, ['p1', 'p2'], undefined, {
@@ -283,6 +284,66 @@ describe('RoomManager', () => {
 
     await RedisStore.del('room:legacy-a');
     await RedisStore.del('room:legacy-b');
+    manager.stopCleanup();
+  });
+
+  it('does not revoke redeemed session tokens for connected players after 5 minutes', () => {
+    const manager = new RoomManager();
+    const room = makeRoom('connected-token');
+    manager.createRoom(room);
+    const token = room.issueSessionToken('p1');
+    room.addConnection('p1', { send: vi.fn() });
+
+    vi.advanceTimersByTime(10 * 60 * 1000);
+
+    expect(room.verifySessionToken('p1', token)).toBe(true);
+    manager.stopCleanup();
+  });
+
+  it('auto-forfeits a Monopoly room via FORCE_END_TURN when the active player disconnects for >5 minutes', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const manager = new RoomManager();
+    const room = makeRoom('disconnect-forfeit');
+    manager.createRoom(room);
+
+    room.dispatch({ type: 'ROLL_DICE', playerId: 'p1' } as any);
+    expect((room.getState() as any).status).toBe('IN_PROGRESS');
+    expect((room.getState() as any).currentPlayerIndex).toBe(0);
+
+    room.removeConnection('p1');
+    vi.advanceTimersByTime(10 * 60 * 1000);
+
+    expect((room.getState() as any).currentPlayerIndex).toBe(1);
+    logSpy.mockRestore();
+    manager.stopCleanup();
+  });
+
+  it('auto-advances Catan DISCARD_PHASE when a non-active pending discarder disconnects for >5 minutes', () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const manager = new RoomManager();
+    const rng = { next: () => 0.5 };
+    const base = CatanEngine.getInitialState(['p1' as any, 'p2' as any, 'p3' as any], rng);
+    const discardState = {
+      ...base,
+      turnPhase: 'DISCARD_PHASE' as const,
+      activePlayerId: 'p1' as any,
+      pendingDiscards: { p2: 4 },
+      players: base.players.map(p => p.id === 'p2'
+        ? { ...p, resources: { WOOD: 5, BRICK: 3, SHEEP: 0, WHEAT: 0, ORE: 0 } }
+        : p)
+    };
+    const room = new Room('catan-discard-afk', 'catan', CatanEngine as any, rng, ['p1', 'p2', 'p3'], discardState as any);
+    manager.createRoom(room);
+
+    room.addConnection('p1', { send: vi.fn() });
+    room.addConnection('p2', { send: vi.fn() });
+    room.removeConnection('p2');
+
+    vi.advanceTimersByTime(10 * 60 * 1000);
+
+    expect((room.getState() as any).turnPhase).toBe('ROBBER_PLACEMENT');
+    expect((room.getState() as any).pendingDiscards.p2).toBeUndefined();
+    logSpy.mockRestore();
     manager.stopCleanup();
   });
 });

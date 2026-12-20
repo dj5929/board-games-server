@@ -1,49 +1,52 @@
 ---
 name: catan-engine
-description: Use this skill when working on the Catan engine to understand the official rules and edge cases.
+description: Use this skill when working on the Catan engine to understand the implemented rules, edge cases, and codebase-specific behavior.
 ---
-# Catan Game Logic (Official Rules)
+# Catan Game Logic (Implemented Rules)
 
-**Preparation**:
-- The board consists of 19 hexes (wood, brick, sheep, wheat, ore, and desert).
-- Each player starts with 2 settlements and 2 roads.
+**Preparation & Initial Placement**:
+- Supports 3–4 players (`GAME_CONFIGS['catan']`) on a generated 19-hex board. Initial `status` is `'IN_PROGRESS'`.
+- Two-round snake initial placement (`INITIAL_PLACEMENT_1` forward through `placementOrder`, then `INITIAL_PLACEMENT_2` reversed) where each player places a settlement (`PLACE_INITIAL_SETTLEMENT`, respecting the distance rule) followed by an attached road (`PLACE_INITIAL_ROAD`).
+- **Codebase behavior**: Round-2 initial settlements do **not** award starting resources; all players enter `MAIN_TURN` with 0 resources, and the round-2 starter takes the first main turn.
 
-**Turn Structure**:
-- A turn consists of two phases, which occur in this order:
-  1. **Production Phase**: Play a development card (optional), roll both dice, and collect resources (or resolve a 7).
-  2. **Action Phase**: In any order (optional), the active player may:
-     - Trade with other players or the supply.
-     - Build roads, settlements, cities, and buy development cards.
-     - Play a development card (if they did not play one before the dice roll).
+**Turn Structure (`turnPhase`)**:
+- Phases: `INITIAL_PLACEMENT_1`, `INITIAL_PLACEMENT_2`, `MAIN_TURN`, `DISCARD_PHASE`, `ROBBER_PLACEMENT`.
+- During `MAIN_TURN`, the active player must `ROLL_DICE` once before calling `END_TURN` (`hasRolled === true`).
+- Building, trading, buying dev cards, and playing non-VP dev cards are allowed during `MAIN_TURN` (both before and after `ROLL_DICE`, subject to `!playedDevCardThisTurn` for dev cards).
+- `RESTART_GAME` resets to a fresh initial state from any seat (even when `FINISHED`).
 
 **Resource Production**:
-- If the dice roll is 2-6 or 8-12, all hexes with that number produce 1 resource of their type for adjacent settlements, and 2 for adjacent cities.
-- The Desert produces nothing.
+- Rolls `2–6` or `8–12` produce 1 resource per adjacent settlement and 2 per adjacent city on matching non-robber hexes. `DESERT` produces nothing.
 
-**The Robber & The "7" Roll**:
-- If a 7 is rolled, no resources are produced.
-- Any player with more than 7 resource cards must discard half (rounded down).
-- The active player MUST move the Robber to a new hex.
-- The active player steals 1 random resource card from an opponent who has a settlement/city adjacent to the new Robber hex.
-- A hex with the Robber on it does not produce resources until the Robber is moved again.
+**The Robber & Rolling a 7**:
+- Rolling `7` produces no resources. Any player with `> 7` total cards gets `pendingDiscards[playerId] = Math.floor(total / 2)` and enters `DISCARD_PHASE`.
+- Once all `pendingDiscards` are resolved via `DISCARD_RESOURCES`, `turnPhase` transitions to `ROBBER_PLACEMENT` (or skips directly there if no one had `> 7` cards).
+- `MOVE_ROBBER` moves the robber to a different hex, optionally steals 1 random resource from an adjacent `targetPlayerId`, and returns to `MAIN_TURN`.
 
-**Building**:
-- **Road (1 Wood, 1 Brick)**: Must connect to an existing friendly road, settlement, or city. A player is limited to 15 roads.
-- **Settlement (1 Wood, 1 Brick, 1 Wheat, 1 Sheep)**: Must connect to a friendly road. Cannot be built adjacent to ANY existing settlement/city (Distance Rule: must be at least 2 edges away from all other buildings). A player is limited to 5 settlements. To build more, one must be upgraded to a city first.
-- **City (2 Wheat, 3 Ore)**: Replaces an existing settlement. Produces 2 resources instead of 1. A player is limited to 4 cities.
-- **Development Card (1 Wheat, 1 Sheep, 1 Ore)**: Kept hidden until played. Cannot be traded or given away.
+**Building & Component Limits**:
+- **Road (1 Wood, 1 Brick)**: Max 15 per player; must connect to the player's road/building network (unless they have no buildings yet).
+- **Settlement (1 Wood, 1 Brick, 1 Wheat, 1 Sheep)**: Max 5 per player; must connect to a friendly road and satisfy the distance rule (no adjacent buildings).
+- **City (2 Wheat, 3 Ore)**: Max 4 per player; upgrades an existing friendly settlement.
+- **Development Card (1 Wheat, 1 Sheep, 1 Ore)**: Drawn from the 25-card `devCardDeck` (14 Knight, 5 Victory Point, 2 Road Building, 2 Year of Plenty, 2 Monopoly).
 
 **Trading**:
-- **General Trade with the Supply (4:1)**: Player can trade 4 of the same resource for 1 of any other resource.
-- **Port Trade with the Supply**: If a player has a building on a 3:1 port, they can trade 3 of the same resource for 1. If on a 2:1 specialized port, they can trade 2 of that specific resource for 1.
-- **Trade with Other Players**: Players can trade freely with each other. During their turn, other players may only trade with the active player, not with each other or the supply. Matching resource cards cannot be traded (e.g., trading 3 ore for 1 ore is not allowed).
+- **Supply (`TRADE_BANK`)**: 4:1 base rate, 3:1 with a generic port, or 2:1 with a specialized resource port. Matching resources and `DESERT` cannot be traded.
+- **Player-to-Player (`PROPOSE_TRADE` / `ACCEPT_TRADE` / `REJECT_TRADE` / `CANCEL_TRADE`)**: Active player proposes to another seat; `activeTrade` is auto-cancelled on `END_TURN` / `FORCE_END_TURN`. Resource domains (`WOOD`, `BRICK`, `SHEEP`, `WHEAT`, `ORE`) and non-negative integer counts are strictly validated.
 
-**Development Cards**:
-- Only 1 Development Card can be played per turn.
-- A Development Card cannot be played on the same turn it was bought.
-- **VP Card Exception**: A player may play multiple VP cards (even on the turn they buy them) in order to win the game.
+**Development Cards & Hidden Info**:
+- Max 1 played dev card per turn (`playedDevCardThisTurn`), and a card cannot be played on the same turn it was bought (`boughtThisTurn`).
+- `PLAY_KNIGHT` moves the robber immediately inline during `MAIN_TURN` (and optionally steals) without entering `ROBBER_PLACEMENT`. `PLAY_ROAD_BUILDING` places 1 or 2 connected roads (up to the 15-road cap).
+- **VP Cards**: Counted automatically in `player.victoryPoints` upon purchase (no separate play action).
+- `getStateForPlayer` masks `devCardDeck` and opponents' `developmentCards` as `'HIDDEN'`.
 
-**Win Condition**:
-- The first player to reach 10 or more Victory Points (VPs) on their turn wins immediately.
-- VPs come from Settlements (1 VP), Cities (2 VP), Longest Route (2 VP, requires at least 5 continuous roads), Largest Army (2 VP, requires at least 3 Knight cards), and VP Development Cards (1 VP).
+**Win Condition & Awards**:
+- **Longest Road** (2 VP): Requires `>= 5` continuous roads; a solo leader takes the award, a tie lets the current holder retain it if still tied (otherwise resets `longestRoadOwner` to `null`), and dropping below 5 clears the award.
+- **Largest Army** (2 VP): Requires `>= 3` played Knight cards; strictly exceeding the current size transfers the award.
+- **Victory**: First player to reach `>= 10` VPs while `activePlayerId === player.id` wins immediately (`status: 'FINISHED'`).
+
+**AFK Timeout Recovery Policies (`FORCE_END_TURN` / `FORCE_SUBPHASE_STEP`)**:
+- `MAIN_TURN`: `FORCE_END_TURN` cancels any active trade and advances to the next player (`TURN_TIMED_OUT`), even before rolling.
+- `DISCARD_PHASE`: `FORCE_SUBPHASE_STEP` deterministically discards the required card count starting from the stalled player's highest-count resources.
+- `ROBBER_PLACEMENT`: `FORCE_SUBPHASE_STEP` moves the robber to the Desert hex when available (otherwise the first non-robber hex) and returns to `MAIN_TURN` without stealing a resource card.
+- `INITIAL_PLACEMENT_1` / `INITIAL_PLACEMENT_2`: `FORCE_SUBPHASE_STEP` places a settlement on the first legal vertex with an available adjacent edge (if needed) and attaches a legal road, advancing placement order.
 

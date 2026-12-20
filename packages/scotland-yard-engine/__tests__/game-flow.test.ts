@@ -162,6 +162,20 @@ describe('ScotlandYardEngine - Game Flow', () => {
     expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'MR_X', reason: 'All detectives are stuck!' } });
   });
 
+  it('awards Detectives the win when Mr X has no legal moves on his turn', () => {
+    // Advance to the last detective, with Mr X out of all tickets (including secret,
+    // and det1 does not give him a ticket type he can use — wait: detective move gives
+    // 1 taxi ticket to Mr X, so instead test via SKIP_TURN wrapping to Mr X with 0 tickets).
+    setTickets(state, mrX, { taxi: 0, bus: 0, underground: 0, secret: 0, double: 0 });
+    state.activePlayerId = det2;
+    const res = ScotlandYardEngine.reduce(state, { type: 'SKIP_TURN', playerId: det2 }, rng);
+    expect(res.success).toBe(true);
+    if (!res.success) return;
+    expect(res.data.nextState.status).toBe('FINISHED');
+    expect(res.data.nextState.winner).toBe('DETECTIVE');
+    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X is trapped!' } });
+  });
+
   it('skips a detective with no tickets and continues to the next', () => {
     setTickets(state, det1, { taxi: 0, bus: 0, underground: 0 });
     state = moveMrX(state, 46, 'underground');

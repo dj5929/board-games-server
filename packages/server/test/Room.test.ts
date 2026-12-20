@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { Room, createChatMessage, MAX_CHAT_LENGTH, MAX_CHAT_HISTORY, generateRoomCode, ROOM_CODE_LENGTH } from '../src/Room';
 import { RedisStore } from '../src/RedisStore';
 import { MonopolyEngine } from '@packages/monopoly-engine';
+import { CatanEngine } from '@packages/catan-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
 describe('Room', () => {
   it('should initialize state correctly', () => {
@@ -180,12 +181,10 @@ describe('Room', () => {
 
     room.dispatch({ type: 'ROLL_DICE', playerId: 'p1' } as any);
 
-    expect(publish).toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledTimes(1);
     const published = publish.mock.calls[0]![1];
     expect(published.state).toBeDefined();
-    // broadcastState publishes {state}; broadcastEvents publishes {state, events}
-    const publishedWithEvents = publish.mock.calls.find(c => (c[1] as any).events);
-    expect(publishedWithEvents).toBeDefined();
+    expect(published.events).toBeDefined();
   });
 
   it('includes timer metadata (turnStartedAt/turnTimeLimitMs) in STATE_UPDATE', () => {
@@ -218,6 +217,27 @@ describe('Room', () => {
       vi.setSystemTime(initialStart + 5000);
       room.dispatch({ type: 'ROLL_DICE', playerId: 'p1' } as any);
       expect(room.turnStartedAt).toBe(initialStart + 5000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-advances a stalled Catan sub-phase when turnTimeLimitMs expires', () => {
+    const rng = { next: () => 0.5 };
+    const initial = CatanEngine.getInitialState(['p1' as any, 'p2' as any, 'p3' as any], rng);
+    const robberState = { ...initial, turnPhase: 'ROBBER_PLACEMENT' as const, activePlayerId: 'p1' as any };
+    const room = new Room('catan-timer', 'catan', CatanEngine as any, rng, ['p1', 'p2', 'p3'], robberState as any, {
+      turnTimeLimitMs: 10000
+    });
+
+    const mockSend = vi.fn();
+    room.addConnection('p1', { send: mockSend });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(room.turnStartedAt + 11000);
+      (room as any).checkTurnTimeout();
+      expect((room.getState() as any).turnPhase).toBe('MAIN_TURN');
     } finally {
       vi.useRealTimers();
     }
@@ -256,6 +276,27 @@ describe('Room', () => {
     }
   });
 
+  it('auto-advances a stalled Catan sub-phase when turnTimeLimitMs expires', () => {
+    const rng = { next: () => 0.5 };
+    const initial = CatanEngine.getInitialState(['p1' as any, 'p2' as any, 'p3' as any], rng);
+    const robberState = { ...initial, turnPhase: 'ROBBER_PLACEMENT' as const, activePlayerId: 'p1' as any };
+    const room = new Room('catan-timer', 'catan', CatanEngine as any, rng, ['p1', 'p2', 'p3'], robberState as any, {
+      turnTimeLimitMs: 10000
+    });
+
+    const mockSend = vi.fn();
+    room.addConnection('p1', { send: mockSend });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(room.turnStartedAt + 11000);
+      (room as any).checkTurnTimeout();
+      expect((room.getState() as any).turnPhase).toBe('MAIN_TURN');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not force a turn when turnTimeLimitMs is 0 (disabled)', () => {
     const rng = { next: () => 0.5 };
     const room = new Room('timer-room', 'monopoly', MonopolyEngine as any, rng, ['p1', 'p2']);
@@ -270,6 +311,27 @@ describe('Room', () => {
       vi.setSystemTime(room.turnStartedAt + 60000);
       (room as any).checkTurnTimeout();
       expect((room.getState() as any).currentPlayerIndex).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('auto-advances a stalled Catan sub-phase when turnTimeLimitMs expires', () => {
+    const rng = { next: () => 0.5 };
+    const initial = CatanEngine.getInitialState(['p1' as any, 'p2' as any, 'p3' as any], rng);
+    const robberState = { ...initial, turnPhase: 'ROBBER_PLACEMENT' as const, activePlayerId: 'p1' as any };
+    const room = new Room('catan-timer', 'catan', CatanEngine as any, rng, ['p1', 'p2', 'p3'], robberState as any, {
+      turnTimeLimitMs: 10000
+    });
+
+    const mockSend = vi.fn();
+    room.addConnection('p1', { send: mockSend });
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(room.turnStartedAt + 11000);
+      (room as any).checkTurnTimeout();
+      expect((room.getState() as any).turnPhase).toBe('MAIN_TURN');
     } finally {
       vi.useRealTimers();
     }
@@ -415,6 +477,28 @@ describe('Room', () => {
     // Leaving rebroadcasts so the count falls back to 0 for remaining players.
     const p1Leave = JSON.parse(playerSend.mock.calls[0]![0]!);
     expect(p1Leave.spectatorCount).toBe(0);
+  });
+
+  it('does not publish to pubsub or re-broadcast to existing players on join/spectate', () => {
+    const rng = { next: () => 0.5 };
+    const room = new Room('join-ps', 'monopoly', MonopolyEngine as any, rng, ['p1', 'p2']);
+    const publish = vi.fn();
+    (room as any).setPubSub({ subscribe: vi.fn(), unsubscribe: vi.fn(), publish });
+
+    const p1Send = vi.fn();
+    const p2Send = vi.fn();
+    room.addConnection('p1', { send: p1Send });
+    expect(p1Send).toHaveBeenCalledTimes(1);
+    p1Send.mockClear();
+
+    room.addConnection('p2', { send: p2Send });
+    expect(p2Send).toHaveBeenCalledTimes(1);
+    expect(p1Send).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+
+    room.addSpectatorConnection('spectator-1', { send: vi.fn() });
+    room.removeSpectatorConnection('spectator-1');
+    expect(publish).not.toHaveBeenCalled();
   });
 
   it('closes spectator connections via closeAllConnections (Phase 36)', () => {
@@ -632,12 +716,44 @@ describe('Room', () => {
     });
 
     it('persists the room code for the Redis snapshot round-trip (Phase 40)', async () => {
-      const room = new Room('code-persist', 'monopoly', MonopolyEngine as any, { next: () => 0.5 }, ['p1', 'p2'], undefined, { roomCode: 'KLMNOP' });
+      new Room('code-persist', 'monopoly', MonopolyEngine as any, { next: () => 0.5 }, ['p1', 'p2'], undefined, { roomCode: 'KLMNOP' });
       // writeSnapshot() runs on construction (fresh, non-rehydrated rooms).
       const raw = await RedisStore.get('room:code-persist');
       expect(raw).toBeTruthy();
       expect(JSON.parse(raw!).roomCode).toBe('KLMNOP');
       await RedisStore.del('room:code-persist');
+    });
+
+    it('clears tokenIssuedAt when a player connects so live tokens are not expired', () => {
+      const room = new Room('token-redeem', 'monopoly', MonopolyEngine as any, { next: () => 0.5 }, ['p1', 'p2']);
+      room.issueSessionToken('p1');
+      expect(room.tokenIssuedAt.has('p1')).toBe(true);
+
+      room.addConnection('p1', { send: vi.fn() });
+      expect(room.tokenIssuedAt.has('p1')).toBe(false);
+    });
+
+    it('projects shared-projection engines once per broadcast across all recipients', () => {
+      const spy = vi.spyOn(MonopolyEngine, 'getStateForPlayer');
+      const room = new Room('shared-proj', 'monopoly', MonopolyEngine as any, { next: () => 0.5 }, ['p1', 'p2', 'p3']);
+      const send1 = vi.fn();
+      const send2 = vi.fn();
+      const sendSpec = vi.fn();
+      room.addConnection('p1', { send: send1 });
+      room.addConnection('p2', { send: send2 });
+      room.addSpectatorConnection('spec-1', { send: sendSpec });
+
+      spy.mockClear();
+      send1.mockClear();
+      send2.mockClear();
+      sendSpec.mockClear();
+
+      room.dispatch({ type: 'ROLL_DICE', playerId: 'p1' } as any);
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(send1.mock.calls[0]![0]).toBe(send2.mock.calls[0]![0]);
+      expect(send1.mock.calls[0]![0]).toBe(sendSpec.mock.calls[0]![0]);
+      spy.mockRestore();
     });
   });
 });

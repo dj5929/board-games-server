@@ -175,6 +175,24 @@ describe('MonopolyBot', () => {
     expect(decideFor(state)).toEqual({ type: 'REJECT_TRADE', playerId: playerId('p1') });
   });
 
+  it('rejects a favorable trade when recipient cannot cover 10% mortgage transfer interest', () => {
+    const boardwalk = 'boardwalk' as PropertyId;
+    const state = makeState([makePlayer('p1', { money: 10 }), makePlayer('p2')], {
+      ownership: { [boardwalk]: playerId('p2') },
+      mortgagedProperties: { [boardwalk]: true }, // $20 interest > $10 cash
+      activeTrade: {
+        id: 't-mort',
+        fromPlayerId: playerId('p2'),
+        toPlayerId: playerId('p1'),
+        offeredProperties: [boardwalk],
+        requestedProperties: [],
+        offeredMoney: 0,
+        requestedMoney: 0,
+      },
+    });
+    expect(decideFor(state)).toEqual({ type: 'REJECT_TRADE', playerId: playerId('p1') });
+  });
+
   it('cancels a stale trade it proposed itself', () => {
     const state = makeState([makePlayer('p1'), makePlayer('p2')], {
       activeTrade: {

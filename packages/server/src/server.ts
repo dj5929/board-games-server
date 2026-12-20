@@ -27,7 +27,8 @@ export const ENGINES: Record<string, IGameEngine<IGameState, IPlayerAction, IGam
 };
 
 /** Global bot controller; drives AI seats in any live room. */
-export const botController = new BotController(roomManager);
+const BOT_TICK_MS = Number(process.env.BOT_TICK_MS) || 1000;
+export const botController = new BotController(roomManager, { tickIntervalMs: BOT_TICK_MS });
 botController.registerStrategy('monopoly', new MonopolyBot());
 botController.registerStrategy('scotland-yard', new ScotlandYardBot());
 botController.registerStrategy('catan', new CatanBot());
@@ -339,7 +340,7 @@ export const buildApp = (logger: boolean = true) => {
 };
 
 export const start = async () => {
-  const fastify = buildApp(false);
+  const fastify = buildApp(process.env.LOG_ENABLED !== 'false');
   try {
     await fastify.listen({ port: PORT, host: HOST });
   } catch (err) {

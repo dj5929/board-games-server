@@ -3,6 +3,8 @@ import { RoomManager } from '../src/RoomManager';
 import { Room } from '../src/Room';
 import { BotController } from '../src/BotController';
 import { MonopolyEngine } from '@packages/monopoly-engine';
+import { CatanEngine } from '@packages/catan-engine';
+import { CatanBot, MonopolyBot } from '@packages/ai';
 
 // Deterministic rng that yields dice (1,3) = 4 on EVERY roll (no doubles), so
 // the turn advances cleanly on END_TURN. The alternation is infinite because
@@ -156,6 +158,104 @@ describe('BotController', () => {
       vi.advanceTimersByTime(3000);
       expect(tickSpy).toHaveBeenCalledTimes(3);
       expect((controller as any).tickTimer).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      controller.stop();
+    }
+    manager.stopCleanup();
+  });
+
+  it('sweeps only botRooms and skips unchanged idle states', () => {
+    const manager = new RoomManager();
+    const humanOnly = makeBotRoom('human-only', []);
+    const botRoom = makeBotRoom('with-bot', ['p2']);
+    manager.createRoom(humanOnly);
+    manager.createRoom(botRoom);
+
+    const humanStateSpy = vi.spyOn(humanOnly, 'getState');
+    const botStateSpy = vi.spyOn(botRoom, 'getState');
+    const botCheckSpy = vi.spyOn(botRoom, 'isBot');
+
+    const controller = new BotController(manager);
+    controller.tick();
+    controller.tick();
+
+    // Human-only room is never touched at all; bot room checks active seat once
+    // while state reference is unchanged (still LOBBY / p1's turn).
+    expect(humanStateSpy).not.toHaveBeenCalled();
+    expect(botStateSpy).toHaveBeenCalledTimes(2);
+    expect(botCheckSpy).toHaveBeenCalledTimes(0);
+
+    // Moving to bot turn produces a new state reference and triggers bot check.
+    advanceToBot(botRoom);
+    controller.tick();
+    expect(botCheckSpy).toHaveBeenCalledWith('p2');
+    manager.stopCleanup();
+  });
+
+  it('acts for a bot during a human active trade offer and Catan DISCARD_PHASE', () => {
+    const manager = new RoomManager();
+    const monopolyRoom = makeBotRoom('trade-bot', ['p2']);
+    manager.createRoom(monopolyRoom);
+    monopolyRoom.dispatch({
+      type: 'PROPOSE_TRADE',
+      playerId: 'p1',
+      toPlayerId: 'p2',
+      offeredProperties: [],
+      requestedProperties: [],
+      offeredMoney: 50,
+      requestedMoney: 0,
+    } as any);
+
+    const catanRoom = new Room('catan-discard', 'catan', CatanEngine as any, makeRng(), ['p1', 'p2', 'p3'], undefined, {
+      botSeats: ['p2']
+    });
+    const catanState = catanRoom.getState() as any;
+    catanRoom.loadState({
+      state: {
+        ...catanState,
+        turnPhase: 'DISCARD_PHASE',
+        activePlayerId: 'p1',
+        pendingDiscards: { p2: 4 },
+        players: catanState.players.map((p: any) =>
+          p.id === 'p2' ? { ...p, resources: { WOOD: 5, BRICK: 3, SHEEP: 0, WHEAT: 0, ORE: 0 } } : p
+        ),
+      },
+      botSeats: ['p2'],
+      sessionTokens: [],
+      lastActivity: Date.now(),
+    });
+    manager.createRoom(catanRoom);
+
+    const controller = new BotController(manager, { tickIntervalMs: 250 });
+    controller.registerStrategy('monopoly', new MonopolyBot() as any);
+    controller.registerStrategy('catan', new CatanBot() as any);
+
+    controller.tick();
+
+    // Monopoly bot accepted the favorable human trade offer while p1 remained active.
+    const mState = monopolyRoom.getState() as any;
+    expect(mState.activeTrade).toBeNull();
+    expect(mState.players[1].money).toBe(1550);
+
+    // Catan bot discarded 4 cards during p1's DISCARD_PHASE and transitioned to ROBBER_PLACEMENT.
+    const cState = catanRoom.getState() as any;
+    expect(cState.pendingDiscards).toEqual({});
+    expect(cState.turnPhase).toBe('ROBBER_PLACEMENT');
+
+    manager.stopCleanup();
+  });
+
+  it('supports configurable tickIntervalMs', () => {
+    const manager = new RoomManager();
+    const controller = new BotController(manager, { tickIntervalMs: 200 });
+
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      const tickSpy = vi.spyOn(controller, 'tick');
+      vi.advanceTimersByTime(600);
+      expect(tickSpy).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
       controller.stop();

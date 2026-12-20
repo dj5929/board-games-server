@@ -4,7 +4,10 @@ import { shuffleArray } from '@packages/engine-core';
 import type { ScotlandYardState, ScotlandYardAction, ScotlandYardEvent, TransportType, ScotlandYardPlayer } from './types';
 import { scotlandYardGraph } from './board';
 
+const VALID_MOVE_TICKETS = new Set<string>(['taxi', 'bus', 'underground', 'secret']);
+
 function _isValidSingleMove(currentState: Readonly<ScotlandYardState>, player: ScotlandYardPlayer, targetNode: number, ticketType: TransportType, currentPosition: number): boolean {
+      if (!VALID_MOVE_TICKETS.has(ticketType)) return false;
       // 1. Check if node exists and edge exists for transport
       const node = scotlandYardGraph[currentPosition];
       if (!node) return false;
@@ -33,6 +36,20 @@ function _isValidSingleMove(currentState: Readonly<ScotlandYardState>, player: S
       }
 
       return true;
+}
+
+function _mrXHasValidMove(state: Readonly<ScotlandYardState>): boolean {
+  const mrX = state.players.find(p => p.role === 'MR_X');
+  if (!mrX) return false;
+  const node = scotlandYardGraph[mrX.position];
+  if (!node) return false;
+  if (mrX.tickets.taxi > 0 && node.taxi.length > 0) return true;
+  if (mrX.tickets.bus > 0 && node.bus.length > 0) return true;
+  if (mrX.tickets.underground > 0 && node.underground.length > 0) return true;
+  if (mrX.tickets.secret > 0 && (node.taxi.length > 0 || node.bus.length > 0 || node.underground.length > 0 || node.secret.length > 0)) {
+    return true;
+  }
+  return false;
 }
 
 // Standard 18 starting positions
@@ -83,7 +100,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
 
   isValidAction(currentState: Readonly<ScotlandYardState>, action: Readonly<ScotlandYardAction>): boolean {
     // Rematch is always legal (works from any seat and even after game over).
-    if (action.type === 'RESTART_GAME') return true;
+    if (action.type === 'RESTART_GAME') return currentState.players.some(p => p.id === action.playerId);
     if (currentState.status !== 'IN_PROGRESS') return false;
 
     // MED-7: assert action.playerId matches the active player for MOVE/DOUBLE_MOVE
@@ -100,6 +117,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
     }
 
     if (action.type === 'MOVE') {
+      if (!VALID_MOVE_TICKETS.has(action.payload.ticketType)) return false;
       if (player.tickets[action.payload.ticketType] <= 0) return false;
       return _isValidSingleMove(currentState, player, action.payload.targetNode, action.payload.ticketType, player.position);
     }
@@ -109,6 +127,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
       if (!player.tickets.double || player.tickets.double <= 0) return false;
 
       const { move1, move2 } = action.payload;
+      if (!VALID_MOVE_TICKETS.has(move1.ticketType) || !VALID_MOVE_TICKETS.has(move2.ticketType)) return false;
       
       // Check first move tickets
       if (player.tickets[move1.ticketType] <= 0) return false;
@@ -131,6 +150,9 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
     // Rematch: rebuild a fresh game from the same seat order (Mr. X keeps index
     // 0). Handled before the status guard so it works after the game has ended.
     if (action.type === 'RESTART_GAME') {
+      if (!currentState.players.some(p => p.id === action.playerId)) {
+        return { success: false, error: 'Player not found.' };
+      }
       const playerIds = currentState.playerOrder;
       const resetState = ScotlandYardEngine.getInitialState(playerIds, rng);
       return { success: true, data: { nextState: resetState, events: [{ type: 'GAME_RESTARTED' }] } };
@@ -190,9 +212,15 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
       }
 
       if (nextState.status === 'IN_PROGRESS') {
-        const nextPlayerId = nextState.playerOrder[nextPlayerIndex]!;
-        nextState.activePlayerId = nextPlayerId;
-        events.push({ type: 'TURN_SKIPPED', payload: { playerId: currentPlayerId, nextPlayerId } });
+        if (nextPlayerIndex === 0 && !_mrXHasValidMove(nextState)) {
+          nextState.status = 'FINISHED';
+          nextState.winner = 'DETECTIVE';
+          events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X is trapped!' } });
+        } else {
+          const nextPlayerId = nextState.playerOrder[nextPlayerIndex]!;
+          nextState.activePlayerId = nextPlayerId;
+          events.push({ type: 'TURN_SKIPPED', payload: { playerId: currentPlayerId, nextPlayerId } });
+        }
       }
       return { success: true, data: { nextState, events } };
     }
@@ -306,7 +334,13 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
           }
           
           if (nextState.status === 'IN_PROGRESS') {
-              nextState.activePlayerId = nextState.playerOrder[nextPlayerIndex]!;
+              if (nextPlayerIndex === 0 && !_mrXHasValidMove(nextState)) {
+                  nextState.status = 'FINISHED';
+                  nextState.winner = 'DETECTIVE';
+                  events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X is trapped!' } });
+              } else {
+                  nextState.activePlayerId = nextState.playerOrder[nextPlayerIndex]!;
+              }
           }
         }
     }

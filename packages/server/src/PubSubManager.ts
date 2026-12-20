@@ -1,5 +1,5 @@
 import type { Redis } from 'ioredis';
-import { RedisStore } from './RedisStore';
+import { RedisStore, redisReplacer, redisReviver } from './RedisStore';
 
 /** A chat line relayed to every player and spectator in a room. Chat is
  *  in-memory only: it is never persisted to the Redis snapshot. Late joiners
@@ -77,7 +77,7 @@ export class PubSubManager {
       if (!handler) return;
 
       try {
-        const parsed: RoomBroadcastMessage = JSON.parse(message);
+        const parsed: RoomBroadcastMessage = JSON.parse(message, redisReviver);
         handler(parsed);
       } catch (err) {
         this.logger.log(`[PubSub] Failed to parse message on ${channel}: ${err}`);
@@ -98,7 +98,7 @@ export class PubSubManager {
 
     const channel = `ps:room:${roomId}`;
     try {
-      this.publisher.publish(channel, JSON.stringify(message));
+      this.publisher.publish(channel, JSON.stringify(message, redisReplacer));
     } catch (err) {
       this.logger.log(`[PubSub] Failed to publish to ${channel}: ${err}`);
     }

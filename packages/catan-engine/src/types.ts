@@ -81,6 +81,7 @@ export type ICatanAction = IPlayerAction & (
   | { type: 'ROLL_DICE' }
   | { type: 'END_TURN' }
   | { type: 'FORCE_END_TURN' }
+  | { type: 'FORCE_SUBPHASE_STEP' }
   | { type: 'RESTART_GAME' }
   // Robber & Discard mechanics
   | { type: 'DISCARD_RESOURCES'; resources: Record<Exclude<ResourceType, 'DESERT'>, number> }

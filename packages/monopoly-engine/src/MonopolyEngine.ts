@@ -18,6 +18,112 @@ type MutableMonopolyState = {
     IMonopolyState[P];
 };
 
+function hasBuildingsInGroup(state: Readonly<IMonopolyState>, propId: PropertyId): boolean {
+  const space = BOARD_SPACES_MAP.get(propId);
+  if (!space || !space.colorGroup) return false;
+  return BOARD_SPACES.some(s => s.colorGroup === space.colorGroup && (state.buildings[s.id] || 0) > 0);
+}
+
+function calculateMortgageTransferInterest(state: Readonly<IMonopolyState>, propIds: readonly PropertyId[]): number {
+  let total = 0;
+  for (const propId of propIds) {
+    if (!state.mortgagedProperties[propId]) continue;
+    const space = BOARD_SPACES_MAP.get(propId);
+    if (space && space.price) {
+      total += Math.ceil(Math.floor(space.price / 2) * 0.1);
+    }
+  }
+  return total;
+}
+
+function validateTradeProposal(
+  state: Readonly<IMonopolyState>,
+  action: Extract<MonopolyAction, { type: 'PROPOSE_TRADE' }>
+): string | null {
+  if (state.activeTrade) return 'TRADE_ALREADY_ACTIVE';
+  if (!Number.isInteger(action.offeredMoney) || action.offeredMoney < 0 ||
+      !Number.isInteger(action.requestedMoney) || action.requestedMoney < 0) {
+    return 'INVALID_AMOUNT';
+  }
+  const fromPlayer = state.players[state.currentPlayerIndex];
+  if (!fromPlayer || fromPlayer.status !== 'ACTIVE') return 'PLAYER_NOT_FOUND';
+  if (action.toPlayerId === fromPlayer.id) return 'SELF_TRADE';
+  const toPlayer = state.players.find(p => p.id === action.toPlayerId && p.status === 'ACTIVE');
+  if (!toPlayer) return 'INVALID_RECIPIENT';
+  if (fromPlayer.money < action.offeredMoney) return 'INSUFFICIENT_FUNDS';
+  if (toPlayer.money < action.requestedMoney) return 'RECIPIENT_INSUFFICIENT_FUNDS';
+
+  if (new Set(action.offeredProperties).size !== action.offeredProperties.length ||
+      new Set(action.requestedProperties).size !== action.requestedProperties.length) {
+    return 'DUPLICATE_PROPERTY';
+  }
+  if (!action.offeredProperties.every(p => state.ownership[p] === fromPlayer.id) ||
+      !action.requestedProperties.every(p => state.ownership[p] === toPlayer.id)) {
+    return 'NOT_OWNER';
+  }
+  for (const propId of [...action.offeredProperties, ...action.requestedProperties]) {
+    if (hasBuildingsInGroup(state, propId)) return 'HAS_BUILDINGS_IN_GROUP';
+  }
+  const fromMortgageInterest = calculateMortgageTransferInterest(state, action.requestedProperties);
+  if (fromPlayer.money - action.offeredMoney + action.requestedMoney < fromMortgageInterest) {
+    return 'INSUFFICIENT_FUNDS';
+  }
+  return null;
+}
+
+interface ValidatedTradeAcceptance {
+  trade: NonNullable<IMonopolyState['activeTrade']>;
+  fromPlayer: IMonopolyPlayer;
+  toPlayer: IMonopolyPlayer;
+  fromMortgageInterest: number;
+  toMortgageInterest: number;
+}
+
+function validateTradeAcceptance(
+  state: Readonly<IMonopolyState>,
+  acceptorId: PlayerId
+): { ok: true; data: ValidatedTradeAcceptance } | { ok: false; error: string } {
+  const trade = state.activeTrade;
+  if (!trade) {
+    return { ok: false, error: 'NO_ACTIVE_TRADE' };
+  }
+  if (trade.toPlayerId !== acceptorId) {
+    return { ok: false, error: 'NOT_TRADE_RECIPIENT' };
+  }
+  const fromPlayer = state.players.find((p: IMonopolyPlayer) => p.id === trade.fromPlayerId);
+  const toPlayer = state.players.find((p: IMonopolyPlayer) => p.id === trade.toPlayerId);
+  if (!fromPlayer || !toPlayer || fromPlayer.status !== 'ACTIVE' || toPlayer.status !== 'ACTIVE') {
+    return { ok: false, error: 'PLAYER_NOT_FOUND' };
+  }
+  if (fromPlayer.money < trade.offeredMoney) {
+    return { ok: false, error: 'PROPOSER_INSUFFICIENT_FUNDS' };
+  }
+  if (toPlayer.money < trade.requestedMoney) {
+    return { ok: false, error: 'INSUFFICIENT_FUNDS' };
+  }
+  if (!trade.offeredProperties.every((propId: PropertyId) => state.ownership[propId] === fromPlayer.id) ||
+      !trade.requestedProperties.every((propId: PropertyId) => state.ownership[propId] === toPlayer.id)) {
+    return { ok: false, error: 'NOT_OWNER' };
+  }
+  for (const propId of [...trade.offeredProperties, ...trade.requestedProperties]) {
+    if (hasBuildingsInGroup(state, propId)) {
+      return { ok: false, error: 'HAS_BUILDINGS_IN_GROUP' };
+    }
+  }
+  const toMortgageInterest = calculateMortgageTransferInterest(state, trade.offeredProperties);
+  const fromMortgageInterest = calculateMortgageTransferInterest(state, trade.requestedProperties);
+  if (fromPlayer.money - trade.offeredMoney + trade.requestedMoney < fromMortgageInterest) {
+    return { ok: false, error: 'PROPOSER_INSUFFICIENT_FUNDS' };
+  }
+  if (toPlayer.money - trade.requestedMoney + trade.offeredMoney < toMortgageInterest) {
+    return { ok: false, error: 'INSUFFICIENT_FUNDS' };
+  }
+  return {
+    ok: true,
+    data: { trade, fromPlayer, toPlayer, fromMortgageInterest, toMortgageInterest }
+  };
+}
+
 export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, MonopolyEvent> = {
   getInitialState(playerIds: PlayerId[], rng: IRandomProvider): IMonopolyState {
     if (playerIds.length < GAME_CONFIGS['monopoly'].minPlayers || playerIds.length > GAME_CONFIGS['monopoly'].maxPlayers) {
@@ -56,6 +162,9 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
     let currentPlayer = currentState.players[currentState.currentPlayerIndex];
     if (!currentPlayer) {
       return { success: false, error: 'PLAYER_NOT_FOUND' };
+    }
+    if (action.type !== 'RESTART_GAME' && currentState.status === 'FINISHED') {
+      return { success: false, error: 'GAME_FINISHED' };
     }
     if (action.type !== 'RESTART_GAME' && action.playerId !== currentPlayer.id) {
       if ((action.type === 'ACCEPT_TRADE' || action.type === 'REJECT_TRADE') && currentState.activeTrade?.toPlayerId === action.playerId) {
@@ -599,20 +708,18 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
       }
       
       case 'RESTART_GAME': {
+        if (!currentState.players.some((p: IMonopolyPlayer) => p.id === action.playerId)) {
+          return { success: false, error: 'PLAYER_NOT_FOUND' };
+        }
         const playerIds = nextState.players.map((p: IMonopolyPlayer) => p.id);
         const resetState = MonopolyEngine.getInitialState(playerIds, rng);
         return { success: true, data: { nextState: resetState, events: [{ type: 'GAME_RESTARTED' }] } };
       }
 
       case 'PROPOSE_TRADE': {
-        const allProps = [...action.offeredProperties, ...action.requestedProperties];
-        for (const propId of allProps) {
-          const space = BOARD_SPACES_MAP.get(propId);
-          if (space && space.colorGroup) {
-            const groupSpaces = BOARD_SPACES.filter(s => s.colorGroup === space.colorGroup);
-            const hasBuildings = groupSpaces.some(s => (nextState.buildings[s.id] || 0) > 0);
-            if (hasBuildings) return { success: false, error: 'HAS_BUILDINGS_IN_GROUP' };
-          }
+        const validationError = validateTradeProposal(currentState, action);
+        if (validationError) {
+          return { success: false, error: validationError };
         }
         
         // Simple ID generation for MVP
@@ -632,72 +739,60 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
       }
 
       case 'ACCEPT_TRADE': {
-        const trade = nextState.activeTrade;
-        if (trade && trade.toPlayerId === action.playerId) {
-          const fromPlayer = nextState.players.find((p: IMonopolyPlayer) => p.id === trade.fromPlayerId);
-          const toPlayer = nextState.players.find((p: IMonopolyPlayer) => p.id === trade.toPlayerId);
-          if (fromPlayer && toPlayer) {
-            // Re-validate sufficient funds at acceptance time
-            if (fromPlayer.money < trade.offeredMoney) {
-              nextState.activeTrade = null;
-              return { success: false, error: 'PROPOSER_INSUFFICIENT_FUNDS' };
-            }
-            if (toPlayer.money < trade.requestedMoney) {
-              return { success: false, error: 'INSUFFICIENT_FUNDS' };
-            }
-            
-            fromPlayer.money -= trade.offeredMoney;
-            fromPlayer.money += trade.requestedMoney;
-            toPlayer.money -= trade.requestedMoney;
-            toPlayer.money += trade.offeredMoney;
-
-            trade.offeredProperties.forEach((propId: PropertyId) => {
-              nextState.ownership[propId] = toPlayer.id;
-              // Transfer mortgaged properties: new owner pays 10% interest immediately
-              if (nextState.mortgagedProperties[propId]) {
-                const space = BOARD_SPACES_MAP.get(propId);
-                if (space && space.price) {
-                  const interest = Math.ceil(Math.floor(space.price / 2) * 0.1);
-                  toPlayer.money -= interest;
-                  nextState.bankMoney += interest;
-                }
-              }
-            });
-            trade.requestedProperties.forEach((propId: PropertyId) => {
-              nextState.ownership[propId] = fromPlayer.id;
-              // Transfer mortgaged properties: new owner pays 10% interest immediately
-              if (nextState.mortgagedProperties[propId]) {
-                const space = BOARD_SPACES_MAP.get(propId);
-                if (space && space.price) {
-                  const interest = Math.ceil(Math.floor(space.price / 2) * 0.1);
-                  fromPlayer.money -= interest;
-                  nextState.bankMoney += interest;
-                }
-              }
-            });
-
-            nextState.activeTrade = null;
-            events.push({ type: 'TRADE_ACCEPTED', tradeId: trade.id });
-          }
+        const validation = validateTradeAcceptance(nextState, action.playerId);
+        if (!validation.ok) {
+          return { success: false, error: validation.error };
         }
+        const { trade, fromPlayer, toPlayer, fromMortgageInterest, toMortgageInterest } = validation.data;
+
+        fromPlayer.money -= trade.offeredMoney;
+        fromPlayer.money += trade.requestedMoney;
+        toPlayer.money -= trade.requestedMoney;
+        toPlayer.money += trade.offeredMoney;
+
+        trade.offeredProperties.forEach((propId: PropertyId) => {
+          nextState.ownership[propId] = toPlayer.id;
+        });
+        trade.requestedProperties.forEach((propId: PropertyId) => {
+          nextState.ownership[propId] = fromPlayer.id;
+        });
+        if (toMortgageInterest > 0) {
+          toPlayer.money -= toMortgageInterest;
+          nextState.bankMoney += toMortgageInterest;
+        }
+        if (fromMortgageInterest > 0) {
+          fromPlayer.money -= fromMortgageInterest;
+          nextState.bankMoney += fromMortgageInterest;
+        }
+
+        nextState.activeTrade = null;
+        events.push({ type: 'TRADE_ACCEPTED', tradeId: trade.id });
         break;
       }
 
       case 'REJECT_TRADE': {
         const trade = nextState.activeTrade;
-        if (trade && trade.toPlayerId === action.playerId) {
-          nextState.activeTrade = null;
-          events.push({ type: 'TRADE_REJECTED', tradeId: trade.id });
+        if (!trade) {
+          return { success: false, error: 'NO_ACTIVE_TRADE' };
         }
+        if (trade.toPlayerId !== action.playerId) {
+          return { success: false, error: 'NOT_TRADE_RECIPIENT' };
+        }
+        nextState.activeTrade = null;
+        events.push({ type: 'TRADE_REJECTED', tradeId: trade.id });
         break;
       }
 
       case 'CANCEL_TRADE': {
         const trade = nextState.activeTrade;
-        if (trade && trade.fromPlayerId === action.playerId) {
-          nextState.activeTrade = null;
-          events.push({ type: 'TRADE_CANCELLED', tradeId: trade.id });
+        if (!trade) {
+          return { success: false, error: 'NO_ACTIVE_TRADE' };
         }
+        if (trade.fromPlayerId !== action.playerId) {
+          return { success: false, error: 'NOT_TRADE_PROPOSER' };
+        }
+        nextState.activeTrade = null;
+        events.push({ type: 'TRADE_CANCELLED', tradeId: trade.id });
         break;
       }
 
@@ -735,17 +830,15 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
         }
         currentPlayer.money = 0;
         
+        let creditorMortgageInterest = 0;
         (Object.keys(nextState.ownership) as PropertyId[]).forEach(propId => {
           if (nextState.ownership[propId] === currentPlayer.id) {
             if (creditor) {
               nextState.ownership[propId] = creditor.id;
-              
               if (nextState.mortgagedProperties[propId]) {
                 const space = BOARD_SPACES_MAP.get(propId);
                 if (space && space.price) {
-                  const mortgageValue = Math.floor(space.price / 2);
-                  const interest = Math.ceil(mortgageValue * 0.1);
-                  creditor.money -= interest;
+                  creditorMortgageInterest += Math.ceil(Math.floor(space.price / 2) * 0.1);
                 }
               }
             } else {
@@ -755,6 +848,23 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
             }
           }
         });
+        if (creditor && creditorMortgageInterest > 0) {
+          if (creditor.money >= creditorMortgageInterest) {
+            creditor.money -= creditorMortgageInterest;
+            nextState.bankMoney += creditorMortgageInterest;
+          } else {
+            creditor.debt = creditor.debt
+              ? { ...creditor.debt, amount: creditor.debt.amount + creditorMortgageInterest }
+              : { amount: creditorMortgageInterest, to: 'BANK', reason: 'Mortgage Transfer Interest' };
+            events.push({
+              type: 'DEBT_INCURRED',
+              playerId: creditor.id,
+              amount: creditorMortgageInterest,
+              to: 'BANK',
+              reason: 'Mortgage Transfer Interest'
+            });
+          }
+        }
         
         if (creditor) {
           creditor.getOutOfJailFreeCards.push(...currentPlayer.getOutOfJailFreeCards);
@@ -803,7 +913,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
   },
 
   isValidAction(currentState: Readonly<IMonopolyState>, action: Readonly<MonopolyAction>): boolean {
-    if (action.type === 'RESTART_GAME') return true;
+    if (action.type === 'RESTART_GAME') return currentState.players.some(p => p.id === action.playerId);
     if (currentState.status === 'FINISHED') return false;
     
     const currentPlayer = currentState.players[currentState.currentPlayerIndex];
@@ -885,27 +995,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
     }
     
     if (action.type === 'PROPOSE_TRADE') {
-      if (currentState.activeTrade) return false; // Only one active trade at a time
-      if (action.offeredMoney < 0 || action.requestedMoney < 0) return false;
-      if (currentPlayer.money < action.offeredMoney) return false;
-      
-      const toPlayer = currentState.players.find(p => p.id === action.toPlayerId);
-      if (!toPlayer || toPlayer.money < action.requestedMoney) return false;
-      
-      const ownsOffered = action.offeredProperties.every(p => currentState.ownership[p] === currentPlayer.id);
-      const ownsRequested = action.requestedProperties.every(p => currentState.ownership[p] === action.toPlayerId);
-      if (!ownsOffered || !ownsRequested) return false;
-
-      const allProps = [...action.offeredProperties, ...action.requestedProperties];
-      for (const propId of allProps) {
-        const space = BOARD_SPACES_MAP.get(propId);
-        if (space && space.colorGroup) {
-          const groupSpaces = BOARD_SPACES.filter(s => s.colorGroup === space.colorGroup);
-          const hasBuildings = groupSpaces.some(s => (currentState.buildings[s.id] || 0) > 0);
-          if (hasBuildings) return false;
-        }
-      }
-      return true;
+      return validateTradeProposal(currentState, action) === null;
     }
 
     if (action.type === 'CANCEL_TRADE') {
@@ -921,6 +1011,8 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
 
     return false;
   },
+
+  hasSharedProjection: true,
 
   getStateForPlayer(currentState: Readonly<IMonopolyState>, _playerId: PlayerId): IMonopolyState {
     // CRITICAL-2/3: hide hidden information. The ordered chance/chest decks are

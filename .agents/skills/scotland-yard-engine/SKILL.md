@@ -1,75 +1,52 @@
 ---
 name: scotland-yard-engine
-description: Use this skill when working on the Scotland Yard engine to understand the official rules and edge cases.
+description: Use this skill when working on the Scotland Yard engine to understand the implemented rules, hidden-movement semantics, and codebase-specific behavior.
 ---
-# Scotland Yard Game Logic (Official Rules)
+# Scotland Yard Game Logic (Implemented Rules)
 
-**Overview**: One player is "Mr. X" and the others are detectives. All travel around a map of London using tickets (the "ticket economy"). Mr. X moves in secret; the detectives try to catch him.
+**Overview**: Supports 3–6 players (`GAME_CONFIGS['scotland-yard']`). Seat 0 (`playerOrder[0]`) is **Mr. X** (`MR_X`) and the remaining seats are **Detectives** (`DETECTIVE`). Mr. X moves in secret; the detectives coordinate to catch him before he completes 24 moves.
 
 **Preparation**:
-- The board has numbered locations connected by colored routes (solid, dashed, and ferries).
-- Mr. X starts at a hidden location; each detective starts at a location determined by the start of the game.
-- Each detective receives 11 bus tickets, 8 taxi tickets, and 4 underground (metro) tickets.
-- Mr. X receives 4 taxi tickets, 3 bus tickets, 3 underground tickets, and 2 double-move tickets (hidden from the detectives).
-- A travel log records Mr. X's boarding/transport types each turn.
+- Starting positions are shuffled from the 18 standard starting nodes (`STARTING_POSITIONS`). Initial `status` is `'IN_PROGRESS'` and `currentTurn` starts at `1`.
+- **Mr. X** starts with **4 taxi, 3 bus, 3 underground, `(playerCount - 1)` secret, and 2 double-move** tickets.
+- **Each Detective** starts with **10 taxi, 8 bus, 4 underground, 0 secret, and 0 double-move** tickets.
 
-**Movement & Turn**:
-- The game proceeds in turns. On each turn, every detective moves first (in turn order), then Mr. X moves.
-- A player moves from their current location to an adjacent location along a route.
-- The transport used must match the route color and is the only way to traverse that route.
-
-**Ticket Types & Routes**:
-- **Taxi (solid, black)**: Two locations connected by a solid black line.
-- **Bus (dashed, gray)**: Two locations connected by a dashed line.
-- **Underground/Metro (red)**: Two locations connected by a solid red line.
-- **Ferry (water)**: Two locations connected by a blue line across water; requires a special ferry ticket (ferries are printed with their own color / separate from the standard three ticket types).
+**Movement & Turn Order**:
+- **Mr. X moves first** (`activePlayerId = playerOrder[0]`), followed by each detective in `playerOrder` order. `currentTurn` increments each time turn order wraps back to index `0`.
+- A `MOVE` traverses an edge matching `ticketType` (`taxi`, `bus`, `underground`, or `secret`).
+- **Secret Tickets (Mr. X only)**: May traverse any edge type on the graph, including boat/water (`secret`) routes. Detectives cannot use secret or water routes.
+- **Detective Collision**: Detectives cannot move onto a node currently occupied by another detective. Moving onto Mr. X's node catches him immediately.
 
 **Ticket Economy**:
-- Using a ticket requires spending the corresponding ticket.
-- If a player has no ticket of the required type, they cannot use that route.
-- Detectives' tickets are replenished after each "round" of travel (each detective receives a new set of tickets at the start of each round).
-- Mr. X does not get free tickets every round; he must manage his limited supply.
+- Spending a ticket deducts it from the moving player.
+- **Detective tickets are never replenished per round**; instead, every ticket spent by a detective (`taxi`, `bus`, or `underground`) is **transferred to Mr. X's ticket inventory**.
+- Detectives with 0 `taxi`, `bus`, and `underground` tickets are automatically skipped when advancing turns.
 
-**Mr. X's Hidden Movement**:
-- Mr. X's current location is always hidden from the detectives.
-- Each turn, after moving, Mr. X reveals a "clue": the transport type he used on that move.
-- Mr. X must reveal (show) his true location on turns that appear in the "reveal" positions of the travel log (typically turns 3, 8, 13, 18, 23).
-- If Mr. X uses a double-move ticket, he moves twice and reveals only the transport of the second move (in some versions, he reveals nothing for a double move).
+**Mr. X's Hidden Movement & Double Moves**:
+- `MR_X_REVEAL_TURNS = [3, 8, 13, 18, 24]` (indexed against `mrXLog.length`).
+- Each Mr. X move appends `ticketType` to `mrXLog` and emits `PLAYER_MOVED` with `targetNode` set to `undefined` on hidden turns or his true node on reveal turns.
+- **Double Move (`DOUBLE_MOVE`, Mr. X only)**: Consumes 1 `double` ticket plus 1 ticket per leg (validating same-ticket double usage requires `>= 2` tickets), appends both legs to `mrXLog`, checks capture after each leg, and **is allowed on reveal turns** in the engine (each leg triggers reveal visibility if `mrXLog.length` hits `MR_X_REVEAL_TURNS`).
 
-**Double-Move Tickets**:
-- Mr. X has 2 double-move tickets that allow him to move twice in one turn.
-- He may not use a double-move ticket on a turn in which he is required to reveal his location.
-- Using a double move consumes a ticket for each move made (and consumes the double-move ticket itself).
+**Win & Loss Conditions**:
+- **Detectives win** (`winner: 'DETECTIVE'`) if:
+  - A detective moves onto Mr. X's node (`Mr. X was caught!`),
+  - Mr. X moves onto a detective's node (`Mr. X moved to a detective!`), or
+  - Turn order reaches Mr. X and `_mrXHasValidMove(state)` is false (`Mr. X is trapped!`).
+- **Mr. X wins** (`winner: 'MR_X'`) if:
+  - `mrXLog.length >= 24` without capture (`Mr. X survived 24 rounds!`), or
+  - All detectives have 0 `taxi`, `bus`, and `underground` tickets (`All detectives are stuck!`).
 
-**Transport Log / Clue Sheet**:
-- The log records the sequence of Mr. X's moves by transport type.
-- When Mr. X is required to reveal, the detectives mark his location; otherwise they narrow down the possible starting/current locations based on the transport types used.
-
-**Winning**:
-- **Detectives win** if a detective catches Mr. X, i.e., moves onto his current location, or if Mr. X has no legal move on his turn (is trapped / has no tickets or routes available).
-- **Mr. X wins** if he evades capture for the entire game (typically 22 turns / until the last move of the game is made without being caught).
-
-**Key Edge Cases**:
-- A detective cannot move onto another detective's location.
-- A detective can move onto Mr. X's location to catch him (that is how a capture occurs).
-- Mr. X cannot stay in place; every move must travel along a route.
-- If Mr. X runs out of tickets or has no legal moves before the game ends, he loses.
+**AFK Timeout & Rematch**:
+- `SKIP_TURN`: System-initiated timeout skipping the active player's turn without moving or spending tickets, advancing turn order (incrementing `currentTurn` on wrap to index 0) and checking all-detectives-stuck / trapped-Mr.-X win conditions.
+- `RESTART_GAME`: Resets to a fresh initial state preserving `playerOrder` from any seat (including after `'FINISHED'`).
 
 ---
 
 ## Implementation Notes (Codebase-Specific)
 
-This section describes how the rules above are enforced in code, including the **shared / same-board** behaviour that lets everyone (including Mr. X) play on a single board.
-
-### Engine (`packages/scotland-yard-engine`)
-- `getInitialState`: Mr. X is `playerOrder[0]` and receives taxi 4 / bus 3 / underground 3 / secret `(playerCount - 1)` / double 2. Detectives receive taxi 10 / bus 8 / underground 4 / secret 0 / double 0.
-- Reveal turns are `MR_X_REVEAL_TURNS = [3, 8, 13, 18, 24]`. Mr. X wins after 24 logged moves.
-- `DOUBLE_MOVE` (Mr. X only) consumes a `double` token plus one ticket per leg; both legs are appended to `mrXLog`. Capture is checked after each leg.
-- The engine strips `targetNode` from `PLAYER_MOVED` events on hidden turns; the reveal turn is decided by `mrXRevealedTurns.includes(mrXLog.length)`.
-
 ### Hidden-Movement & Per-Player Projection
-- **`getStateForPlayer(state, playerId)`** (engine): an optional `IGameEngine` hook the server uses to scrub hidden info per connection. Scotland Yard implements it to zero out Mr. X's `position` (set to `0`, which is not a real board node) for any non-Mr-X viewer — **except** on reveal turns or when the game is `FINISHED`, when everyone may see his location. Mr. X himself always receives his true position.
-- **`Room.broadcastState`** (`packages/server/src/Room.ts`): when the engine exposes `getStateForPlayer`, it sends a per-connection projected `STATE_UPDATE` instead of one shared payload, so Mr. X's real location is never leaked over the wire.
+- **`getStateForPlayer(state, playerId)`** (`packages/scotland-yard-engine/src/ScotlandYardEngine.ts`): Returns unchanged state to Mr. X (`playerOrder[0] === playerId`), on reveal turns (`mrXRevealedTurns.includes(mrXLog.length)`), or when `status === 'FINISHED'`. Otherwise scrubs Mr. X's `position` to `0` (not a real board node).
+- **`Room.deliverStateToConnections`** (`packages/server/src/Room.ts`): Projects state per recipient when `getStateForPlayer` differs from raw/spectator state, ensuring Mr. X's position never leaks to detective or spectator sockets.
 
 ### Shared / Same-Board Visibility (`ScotlandYardBoard.tsx`)
 - When **everyone plays on one shared board** (hot-seat: `localPlayerIds.length > 1`), Mr. X's token is **hidden** except when:

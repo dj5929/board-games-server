@@ -125,4 +125,19 @@ describe('ScotlandYardRoom (Phase 41 rematch)', () => {
     expect(screen.queryByRole('button', { name: 'Play Again' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Return to Lobby' })).toBeInTheDocument();
   });
+
+  it('shows a toast with data.error on ACTION_REJECTED and renders game-over from FINISHED state on reconnect', async () => {
+    const ws = renderRoom({ spectatorId: 'spectator-abc123' });
+
+    act(() => ws.simulateMessage({ type: 'ACTION_REJECTED', error: 'INVALID_ACTION' }));
+    expect(await screen.findByText('Action rejected: INVALID_ACTION')).toBeInTheDocument();
+
+    act(() =>
+      ws.simulateMessage({
+        type: 'STATE_UPDATE',
+        state: { ...initialState(), status: 'FINISHED', winner: 'DETECTIVE' },
+      })
+    );
+    expect(await screen.findByText('Detectives Win!')).toBeInTheDocument();
+  });
 });

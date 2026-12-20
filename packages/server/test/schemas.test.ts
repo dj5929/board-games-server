@@ -52,6 +52,14 @@ describe('monopolyActionSchema', () => {
     expect(() => monopolyActionSchema.parse({ ...base, type: 'MOVE', payload: { targetNode: 5, ticketType: 'taxi' } })).toThrow();
     expect(() => monopolyActionSchema.parse({ ...base, type: 'BUILD_ROAD', edgeId: 'e1' })).toThrow();
   });
+
+  it('rejects empty, blank, or oversized string IDs', () => {
+    expect(() => monopolyActionSchema.parse({ playerId: '', type: 'ROLL_DICE' })).toThrow();
+    expect(() => monopolyActionSchema.parse({ playerId: '   ', type: 'ROLL_DICE' })).toThrow();
+    expect(() => monopolyActionSchema.parse({ ...base, type: 'MORTGAGE_PROPERTY', propertyId: '' })).toThrow();
+    expect(() => monopolyActionSchema.parse({ ...base, type: 'MORTGAGE_PROPERTY', propertyId: 'x'.repeat(65) })).toThrow();
+    expect(() => catanActionSchema.parse({ ...base, type: 'BUILD_SETTLEMENT', vertexId: ' ' })).toThrow();
+  });
 });
 
 describe('catanActionSchema', () => {
@@ -99,6 +107,14 @@ describe('catanActionSchema', () => {
     expect(() => catanActionSchema.parse({ ...base, type: 'TRADE_BANK', offerResource: 'WOOD', requestResource: 'BRICK', amount: -2 })).toThrow();
   });
 
+  it('rejects invalid resource names across catan resource actions', () => {
+    expect(() => catanActionSchema.parse({ ...base, type: 'PLAY_YEAR_OF_PLENTY', resource1: 'DESERT', resource2: 'WOOD' })).toThrow();
+    expect(() => catanActionSchema.parse({ ...base, type: 'PLAY_MONOPOLY', resource: 'GOLD' })).toThrow();
+    expect(() => catanActionSchema.parse({ ...base, type: 'TRADE_BANK', offerResource: 'FOO', requestResource: 'WOOD', amount: 1 })).toThrow();
+    expect(() => catanActionSchema.parse({ ...base, type: 'DISCARD_RESOURCES', resources: { FOO: 2 } })).toThrow();
+    expect(() => catanActionSchema.parse({ ...base, type: 'PROPOSE_TRADE', toPlayerId: 'p2', offer: { FOO: 1 }, request: { WOOD: 1 } })).toThrow();
+  });
+
   it('rejects actions from other games', () => {
     expect(() => catanActionSchema.parse({ ...base, type: 'MOVE', payload: { targetNode: 5, ticketType: 'taxi' } })).toThrow();
     expect(() => catanActionSchema.parse({ ...base, type: 'ROLL_DICE' })).not.toThrow();
@@ -132,6 +148,8 @@ describe('scotlandYardActionSchema', () => {
   it('rejects malformed payloads', () => {
     expect(() => scotlandYardActionSchema.parse({ ...base, type: 'MOVE', payload: { targetNode: 5 } })).toThrow();
     expect(() => scotlandYardActionSchema.parse({ ...base, type: 'MOVE' })).toThrow();
+    expect(() => scotlandYardActionSchema.parse({ ...base, type: 'MOVE', payload: { targetNode: 5, ticketType: 'toString' } })).toThrow();
+    expect(() => scotlandYardActionSchema.parse({ ...base, type: 'MOVE', payload: { targetNode: -1, ticketType: 'taxi' } })).toThrow();
   });
 
   it('rejects actions from other games', () => {

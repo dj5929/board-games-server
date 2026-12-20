@@ -1,87 +1,35 @@
 # Universal Multiplayer Board Game Platform — Test Coverage
 
-Coverage is measured with **Vitest + `@vitest/coverage-v8`**. Regenerate the report with:
+Coverage is measured with **Vitest + `@vitest/coverage-v8`**. Regenerate with:
 
-```
+```bash
 npm run test:cov
 ```
 
-Current baseline: **423 tests / 35 test files passing** (`npm test`). Lint (`npm run lint` + web-client lint) and typecheck (`tsc --noEmit -p tsconfig.json`) are clean.
+Baseline: **40 test files / 480 tests passing** (`npm test`). Root `typecheck`, root `oxlint`, client `oxlint`, `@packages/server` build, and `web-client` build (`tsc -b && vite build`) all pass with **0 errors and 0 warnings**.
 
 ## Component Summary
 
-| Component | Tests | Stmts | Branch | Funcs | Lines |
-|---|---|---|--:|--:|--:|--:|
-| All files | — | 92.86% | 84.80% | 85.52% | 95.45% |
-| [catan-engine](#catan-engine) | 46+ | 91.96% | 83.71% | 96.82% | 97.48% |
-| [monopoly-engine](#monopoly-engine) | 98+ | 96.82% | 89.56% | 95.83% | 98.88% |
-| [scotland-yard-engine](#scotland-yard-engine) | 36+ | 98.75% | 96.29% | 100% | 100% |
-| [server](#server) | 24+ | 93.10% | 84.31% | 91.17% | 94.24% |
-| [web-client](#web-client) | 33+ | ~66–100% (per-file) | — | — | — |
+| Component | Stmts | Branch | Funcs | Lines | Scope |
+| --- | --:| --:| --:| --:| --- |
+| **All exercised files** | **86.47%** | **77.08%** | **80.06%** | **89.08%** | Vitest `all: false` import graph |
+| `engine-core/src` | 100% | 100% | 100% | 100% | Configs, types, fisher-yates `shuffleArray` |
+| `monopoly-engine/src` | 96.74% | 92.20% | 95.65% | 98.81% | `MonopolyEngine.ts` 96.71%, `board.ts` 100%, `cards.ts` 100% |
+| `scotland-yard-engine/src` | 92.91% | 88.17% | 100% | 96.87% | `ScotlandYardEngine.ts` 92.23%, `utils.ts` 100%, `board.ts`/`positions.ts` 100% |
+| `ai/src` | 91.97% | 74.78% | 94.11% | 96.03% | `CatanBot.ts` 91.50%, `MonopolyBot.ts` 91.89%, `ScotlandYardBot.ts` 92.80% |
+| `catan-engine/src` | 91.08% | 83.50% | 96.70% | 97.20% | `CatanEngine.ts` 91.74%, `board.ts` 85.85% |
+| `server/src` | 83.89% | 79.57% | 81.88% | 85.56% | `schemas.ts` 100%, `RoomManager.ts` 87.31%, `BotController.ts` 88.88%, `Room.ts` 87.00%, `PubSubManager.ts` 85.71%, `server.ts` 79.00%, `RedisStore.ts` 64.70% |
+| `web-client/src` | — | — | — | — | `App.tsx` 100%, `useToasts.ts` 100%, `SoundEngine.ts` 100%, `invite.ts` 100%, `TurnTimer.tsx` 100%, `Lobby.tsx` 95.52%, `RoomChat.tsx` 95.00%, `RoomInvite.tsx` 87.50%, `GameRoom.tsx` 70.09%, `ScotlandYardRoom.tsx` 58.73%, `CatanRoom.tsx` 44.44% |
 
-> Coverage is reported over the files exercised by the test run's import graph (Vitest `all: false` default). Data-only/type modules (`board.ts`, `cards.ts`, `positions.ts`, `index.ts`/`types.ts` shims) that the production server imports register at or near 100% because boot-steps execute their top-level statements. Aggregate statement counts: **2018/2173 stmts, 1133/1336 branches, 254/297 funcs, 1784/1869 lines**.
+## Key Coverage Highlights
 
-## catan-engine
-
-`CatanEngine.ts` now includes the official two-round **initial placement** reducers (`PLACE_INITIAL_SETTLEMENT` / `PLACE_INITIAL_ROAD`) — the uncovered lines are the new placement/distance-rule guard short-circuits and the `PLAY_KNIGHT` no-victim path.
-
-| File | Stmts | Branch | Funcs | Lines |
-|---|--:|--:|--:|--:|
-| `src/CatanEngine.ts` | 92.91% | 85.33% | 100% | 99.41% |
-| `src/board.ts` | 85.85% | 57.69% | 80% | 85.54% |
-
-Notable coverage: initial-placement order (forward/reverse), distance rule, road-follows-settlement, first-roller selection, longest-road dethrone/tie handling, settlement connectivity, `isValidAction` phase gating, `END_TURN` guards, post-game award re-check.
-
-## monopoly-engine
-
-`MonopolyEngine.ts` gained a dedicated `BUY_PROPERTY` `isValidAction` branch and a strict `return false` default for unknown action types. The uncovered `886-893` lines are the new guard branches.
-
-| File | Stmts | Branch | Funcs | Lines |
-|---|--:|--:|--:|--:|
-| `src/MonopolyEngine.ts` | 96.81% | 89.56% | 95.83% | 98.87% |
-
-Notable coverage: mortgage/unmortgage guards, even-building rule, house buy/sell guards, card-deck wraps (RR/utility), trade-with-buildings blocks, mortgaged-property trade interest, jail mechanics, `END_TURN` single-active-game-over, bankruptcy/creditor transfers, get-out-of-jail card return to deck, `isValidAction` build-limit and trade validation matrices.
-
-## scotland-yard-engine
-
-All engine logic at 100% statements/functions/lines; branch misses are guard short-circuits.
-
-| File | Stmts | Branch | Funcs | Lines |
-|---|--:|--:|--:|--:|
-| `src/ScotlandYardEngine.ts` | 98.57% | 96.19% | 100% | 100% |
-| `src/utils.ts` | 100% | 96.66% | 100% | 100% |
-
-Notable coverage: hidden-movement per-player projection (Mr. X scrub, reveal-turn/game-over preservation), double moves, ticket flow, reveal turns, win conditions.
-
-## server
-
-Unit + integration coverage of the full HTTP and WebSocket surface. `server.test.ts` drives `buildApp()` through real HTTP injection (`fastify.inject`) and a live WebSocket round-trip over a real `ws` client, plus error paths (400/404, close codes `1008`, `ERROR` reply, no-broadcast on invalid actions, connection cleanup). Phase 36 adds the spectator surface: `POST /rooms/:roomId/spectate` (credential issue, 404), the read-only WS spectator role (hidden Mr. X projection, dropped spectator frames, spectator delivery of player broadcasts, close-cleanup, live `spectatorCount` in `STATE_UPDATE`), and `Room` spectator token/connection/lifecycle tests. Phase 37 adds the public directory: `isPublic` create-flag round-trip and `GET /rooms` (metadata shape, private-room exclusion, `availableSeats` shrinking as seats are claimed, hot-seat/bot/spectator reflection, `?gameType` filter), plus `RoomManager.listPublicRooms` alternating with `Room.openSeatCount`/connection-count helpers.
-
-| File | Stmts | Branch | Funcs | Lines |
-|---|--:|--:|--:|--:|
-| `src/Room.ts` | 97.61% | 75% | 100% | 100% |
-| `src/RoomManager.ts` | 100% | 66.66% | 100% | 100% |
-| `src/server.ts` | 88.31% | 90.90% | 76.92% | 89.33% |
-
-## web-client
-
-React hooks/utilities are heavily covered; `App`, `Lobby`, and `GameRoom` cover the production flows with a stubbed `WebSocket`. `Lobby.tsx` coverage is high (93.75% stmts) after adding Online-mode and join-room tests. Phase 36 adds the spectator flow: `Lobby` spectate section (POST `/rooms/:id/spectate`, missing-room alert) and `App` spectator routing with an empty local-seat list and a `spectatorId`. Heavier board components are left to the automated UI testing workflow (`.agents/skills/ui-testing`).
-
-| File | Stmts | Branch | Funcs | Lines |
-|---|--:|--:|--:|--:|
-| `src/App.tsx` | 66.66% | 100% | 60% | 66.66% |
-| `src/components/GameRoom.tsx` | 67.79% | 57.57% | 40.38% | 68.48% |
-| `src/components/Lobby.tsx` | 93.75% | 77.77% | 92.85% | 97.72% |
-| `src/hooks/useGameSocket.ts` | 96.96% | 81.25% | 100% | 100% |
-| `src/utils/SoundEngine.ts` | 100% | 96.42% | 100% | 100% |
+- **Engines (`monopoly`, `catan`, `scotland-yard`, `engine-core`):** Initial setup/placement, turn-phase gating, `isValidAction` validation matrices, hidden-information `getStateForPlayer` projections, AFK timeout actions (`FORCE_END_TURN` / `SKIP_TURN`), rematch resets (`RESTART_GAME`), bankruptcy/debt/even-build/longest-road/largest-army/trapped-Mr.-X win rules.
+- **AI (`@packages/ai`):** Heuristic decisions across all phases for `MonopolyBot`, `CatanBot`, and `ScotlandYardBot` (including Mr. X flee/double-move safety, detective log-deduction chase, Catan distance-rule placement).
+- **Server (`@packages/server`):** HTTP endpoints (`POST /rooms`, `GET /rooms?gameType=`, `/join`, `/spectate` via UUID or short code), WebSocket auth/impersonation/rate-limiting, `Room` hot-seat owner rules, spectator read-only projections, in-room chat & `CHAT_HISTORY` replay, `BotController` 1s sweep + bot-vs-bot games, `PubSubManager` cross-instance sync (including `Infinity`), `RoomManager` cleanup/forfeit/rehydration.
+- **Web Client (`web-client`):** Routing & lazy chunks (`App`), Lobby creation/join/spectate/filtering/bots/deep-linking, `RoomChat` + quick emojis, `RoomInvite`, `TurnTimer`, `useToasts`, `SoundEngine`, and room WS state/event/chat/rematch flows (`GameRoom`, `CatanRoom`, `ScotlandYardRoom`).
 
 ## Known Exceptions
 
-* **`catan-engine/src/board.ts` (~86%):** a confirmed-dead perimeter branch (`outerEdges` port-trace, ~lines 146-167) — every board edge has exactly 2 adjacent hexes, so the branch is unreachable without source changes.
-* **`server/src/server.ts` `start()`:** the production entrypoint (port listener) is not covered by tests; it requires a live external process. All app logic lives in `buildApp()`, which is fully exercised through `fastify.inject` and real WebSocket clients.
-* **Board/room components** (`CatanRoom`, `MonopolyBoard`, `PropertyManager`, `TradeManager`, `Dice3D`, `ScotlandYardBoard`, etc.) are validated through the automated UI/WebSocket QA workflow (`.agents/skills/ui-testing`) rather than unit tests.
-* Coverage is reported on the test-run import graph only (`all: false`), so files not imported by the tests are not row-listed here.
-
-## Contributing
-
-Keep the coverage matrix accurate: after adding or changing tests, regenerate with `npm run test:cov` and update this file (`.agents/rules/testing.md` requires the same).
+- **`catan-engine/src/board.ts` (~85.85%):** Unreachable `outerEdges` perimeter branch (every generated board edge has 2 adjacent hexes).
+- **`server/src/server.ts` `start()` & `RedisStore.ts` live Redis branch:** Process startup listener and live `ioredis` network paths are exercised via Docker Compose / E2E tests rather than unit tests (`ioredis-mock` covers `PubSubManager`).
+- **Presentational boards & modals** (`MonopolyBoard`, `CatanBoard`, `ScotlandYardBoard`, `Dice3D`, `PropertyManager`, `TradeManager`, `Catan*Modal`, `RulebookModal`): Validated through Puppeteer Chrome E2E tests (`ui-tests/`) rather than unit tests; omitted from the `all: false` coverage table unless imported by a room test.
