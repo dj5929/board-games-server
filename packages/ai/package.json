@@ -9,6 +9,7 @@
     "@packages/catan-engine": "*",
     "@packages/engine-core": "*",
     "@packages/monopoly-engine": "*",
+    "@packages/night-of-the-ninja-engine": "*",
     "@packages/scotland-yard-engine": "*"
   }
 }

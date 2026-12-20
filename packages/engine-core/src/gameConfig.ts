@@ -1,4 +1,4 @@
-export type GameType = 'monopoly' | 'catan' | 'scotland-yard';
+export type GameType = 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja';
 
 export interface GameConfig {
   readonly id: GameType;
@@ -25,6 +25,12 @@ export const GAME_CONFIGS: Record<GameType, GameConfig> = {
     label: 'Scotland Yard',
     minPlayers: 3,
     maxPlayers: 6
+  },
+  'night-of-the-ninja': {
+    id: 'night-of-the-ninja',
+    label: 'Night of the Ninja',
+    minPlayers: 4,
+    maxPlayers: 11
   }
 };
 

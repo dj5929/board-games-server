@@ -5,12 +5,11 @@ import rateLimit from '@fastify/rate-limit';
 import { roomManager } from './RoomManager';
 import { Room, createChatMessage, generateRoomCode } from './Room';
 import { BotController } from './BotController';
-import { CatanBot } from '@packages/ai';
-import { MonopolyBot } from '@packages/ai';
-import { ScotlandYardBot } from '@packages/ai';
+import { CatanBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot } from '@packages/ai';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
+import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
 import type { IGameEngine, IGameState, IPlayerAction, IGameEvent } from '@packages/engine-core';
 import { GAME_CONFIGS, isGameType } from '@packages/engine-core';
 import { actionSchemaByGame } from './schemas';
@@ -23,7 +22,8 @@ const CryptoRandomProvider = {
 export const ENGINES: Record<string, IGameEngine<IGameState, IPlayerAction, IGameEvent>> = {
   'monopoly': MonopolyEngine,
   'catan': CatanEngine,
-  'scotland-yard': ScotlandYardEngine
+  'scotland-yard': ScotlandYardEngine,
+  'night-of-the-ninja': NightOfTheNinjaEngine
 };
 
 /** Global bot controller; drives AI seats in any live room. */
@@ -32,6 +32,7 @@ export const botController = new BotController(roomManager, { tickIntervalMs: BO
 botController.registerStrategy('monopoly', new MonopolyBot());
 botController.registerStrategy('scotland-yard', new ScotlandYardBot());
 botController.registerStrategy('catan', new CatanBot());
+botController.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot());
 
 const DEFAULT_CORS_ORIGINS = ['http://localhost:5173', 'http://localhost:8080'];
 const HOST = process.env.HOST ?? '0.0.0.0';

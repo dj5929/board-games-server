@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
+import type { GameType } from '@packages/engine-core';
 import { AudioToggle } from './components/AudioToggle';
 
 const Lobby = lazy(() => import('./components/Lobby').then(m => ({ default: m.Lobby })));
@@ -9,7 +10,7 @@ const ScotlandYardRoom = lazy(() => import('./components/ScotlandYardRoom').then
 interface GameConfig {
   roomId: string;
   localPlayerIds: string[];
-  gameType: 'monopoly' | 'catan' | 'scotland-yard';
+  gameType: GameType;
   sessionToken: string;
   spectatorId?: string;
   roomCode?: string;
@@ -50,7 +51,17 @@ function App() {
               <GameRoom {...roomProps} /> :
             gameConfig.gameType === 'catan' ?
               <CatanRoom {...roomProps} /> :
-              <ScotlandYardRoom {...roomProps} />
+            gameConfig.gameType === 'scotland-yard' ?
+              <ScotlandYardRoom {...roomProps} /> :
+              <div className="flex flex-col items-center gap-4 p-8 text-gray-300">
+                <p>Night of the Ninja UI is coming in Phase 4.</p>
+                <button
+                  onClick={roomProps.onLeave}
+                  className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-white"
+                >
+                  Back to Lobby
+                </button>
+              </div>
           )}
         </Suspense>
       </main>

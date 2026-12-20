@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { monopolyActionSchema, catanActionSchema, scotlandYardActionSchema, actionSchemaByGame } from '../src/schemas';
+import { monopolyActionSchema, catanActionSchema, scotlandYardActionSchema, nightOfTheNinjaActionSchema, actionSchemaByGame } from '../src/schemas';
 
 const base = { playerId: 'p1' };
 
@@ -157,10 +157,54 @@ describe('scotlandYardActionSchema', () => {
   });
 });
 
+describe('nightOfTheNinjaActionSchema', () => {
+  it('parses every supported night-of-the-ninja action and resolve payload', () => {
+    const validActions = [
+      { type: 'DRAFT_PICK', cardId: 'spy-1' },
+      { type: 'DECLARE_NIGHT_CARDS', cardIds: ['spy-1', 'spy-2'] },
+      { type: 'DECLARE_NIGHT_CARDS', cardIds: [] },
+      { type: 'PLAY_REACT', cardId: 'react-mirror-monk' },
+      { type: 'PASS_REACT' },
+      { type: 'NEXT_ROUND' },
+      { type: 'FORCE_TIMEOUT_STEP' },
+      { type: 'RESTART_GAME' },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SELECT_TARGET', targetId: 'p2' } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'MYSTIC_PICK', targetId: 'p2' } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'MYSTIC_PICK', targetId: 'p2', cardIndex: 1 } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SHAPESHIFTER_PICK', targetAId: 'p2', targetBId: 'p3' } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SHAPESHIFTER_DECIDE', swap: true } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'GRAVE_DIGGER_PICK', cardId: 'spy-3', playImmediately: false } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'TROUBLEMAKER_DECIDE', reveal: true } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SPIRIT_MERCHANT_PICK', targetId: 'p2', mode: 'HOUSE' } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SPIRIT_MERCHANT_PICK', targetId: 'p2', mode: 'HONOR_TOKEN', tokenIndex: 0 } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SPIRIT_MERCHANT_DECIDE', swap: true, actorTokenIndex: 0 } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'THIEF_STEAL', targetId: 'p2', tokenIndex: 0 } },
+      { type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SHINOBI_DECIDE', kill: true } },
+    ];
+
+    for (const action of validActions) {
+      const parsed = nightOfTheNinjaActionSchema.parse({ ...base, ...action });
+      expect(parsed.type).toBe(action.type);
+      expect(parsed.playerId).toBe('p1');
+    }
+  });
+
+  it('rejects malformed payloads and invalid indices', () => {
+    expect(() => nightOfTheNinjaActionSchema.parse({ ...base, type: 'DRAFT_PICK' })).toThrow();
+    expect(() => nightOfTheNinjaActionSchema.parse({ ...base, type: 'DRAFT_PICK', cardId: '' })).toThrow();
+    expect(() => nightOfTheNinjaActionSchema.parse({ ...base, type: 'RESOLVE_CARD_ACTION', payload: { subType: 'MYSTIC_PICK', targetId: 'p2', cardIndex: -1 } })).toThrow();
+    expect(() => nightOfTheNinjaActionSchema.parse({ ...base, type: 'RESOLVE_CARD_ACTION', payload: { subType: 'THIEF_STEAL', targetId: 'p2', tokenIndex: 1.5 } })).toThrow();
+    expect(() => nightOfTheNinjaActionSchema.parse({ ...base, type: 'RESOLVE_CARD_ACTION', payload: { subType: 'SHINOBI_DECIDE', kill: 'yes' } })).toThrow();
+    expect(() => nightOfTheNinjaActionSchema.parse({ ...base, type: 'RESOLVE_CARD_ACTION', payload: { subType: 'UNKNOWN' } })).toThrow();
+    expect(() => nightOfTheNinjaActionSchema.parse({ ...base, type: 'ROLL_DICE' })).toThrow();
+  });
+});
+
 describe('actionSchemaByGame', () => {
   it('maps every game type to its own schema', () => {
     expect(actionSchemaByGame.monopoly).toBe(monopolyActionSchema);
     expect(actionSchemaByGame.catan).toBe(catanActionSchema);
     expect(actionSchemaByGame['scotland-yard']).toBe(scotlandYardActionSchema);
+    expect(actionSchemaByGame['night-of-the-ninja']).toBe(nightOfTheNinjaActionSchema);
   });
 });

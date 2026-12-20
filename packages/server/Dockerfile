@@ -9,6 +9,7 @@ COPY packages/engine-core/package.json packages/engine-core/
 COPY packages/monopoly-engine/package.json packages/monopoly-engine/
 COPY packages/catan-engine/package.json packages/catan-engine/
 COPY packages/scotland-yard-engine/package.json packages/scotland-yard-engine/
+COPY packages/night-of-the-ninja-engine/package.json packages/night-of-the-ninja-engine/
 COPY packages/ai/package.json packages/ai/
 COPY packages/server/package.json packages/server/
 
@@ -20,6 +21,7 @@ COPY packages/engine-core ./packages/engine-core
 COPY packages/monopoly-engine ./packages/monopoly-engine
 COPY packages/catan-engine ./packages/catan-engine
 COPY packages/scotland-yard-engine ./packages/scotland-yard-engine
+COPY packages/night-of-the-ninja-engine ./packages/night-of-the-ninja-engine
 COPY packages/ai ./packages/ai
 COPY packages/server ./packages/server
 
@@ -39,6 +41,7 @@ COPY --from=build /app/packages/engine-core ./packages/engine-core
 COPY --from=build /app/packages/monopoly-engine ./packages/monopoly-engine
 COPY --from=build /app/packages/catan-engine ./packages/catan-engine
 COPY --from=build /app/packages/scotland-yard-engine ./packages/scotland-yard-engine
+COPY --from=build /app/packages/night-of-the-ninja-engine ./packages/night-of-the-ninja-engine
 COPY --from=build /app/packages/ai ./packages/ai
 COPY --from=build /app/packages/server ./packages/server
 

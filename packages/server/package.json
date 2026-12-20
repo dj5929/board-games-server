@@ -10,6 +10,7 @@
     "@packages/catan-engine": "*",
     "@packages/engine-core": "*",
     "@packages/monopoly-engine": "*",
+    "@packages/night-of-the-ninja-engine": "*",
     "@packages/scotland-yard-engine": "*",
     "fastify": "^5.12.1",
     "ioredis": "^6.0.0",

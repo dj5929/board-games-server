@@ -6,13 +6,15 @@ import type { RoomManager } from './RoomManager';
 type BotRoom = Room<IGameState, IPlayerAction, IGameEvent>;
 
 type BotRoomState = IGameState & {
-  activePlayerId?: string;
+  activePlayerId?: string | null;
   currentPlayerIndex?: number;
   players?: ReadonlyArray<{ id: string }>;
   status: string;
+  phase?: string;
   turnPhase?: string;
   pendingDiscards?: Readonly<Record<string, number>>;
   activeTrade?: { toPlayerId?: string } | null;
+  pendingPlayers?: readonly string[];
 };
 
 export interface IBotControllerOptions {
@@ -77,29 +79,42 @@ export class BotController {
     }
   }
 
-  private resolveBotActorId(room: BotRoom, state: BotRoomState): string | null {
+  private resolveBotActorIds(room: BotRoom, state: BotRoomState): string[] {
     // Incoming trade offers require a response from the recipient even when it is
     // still the proposer's turn.
     const tradeRecipient = state.activeTrade?.toPlayerId;
     if (tradeRecipient && room.isBot(tradeRecipient)) {
-      return tradeRecipient;
+      return [tradeRecipient];
     }
 
     // Catan DISCARD_PHASE blocks on any player with pending discards, not just
     // the player who rolled 7.
     if (state.turnPhase === 'DISCARD_PHASE' && state.pendingDiscards) {
+      const discarders: string[] = [];
       for (const [discarderId, count] of Object.entries(state.pendingDiscards)) {
         if (count > 0 && room.isBot(discarderId)) {
-          return discarderId;
+          discarders.push(discarderId);
         }
       }
+      if (discarders.length > 0) return discarders;
     }
 
-    const activeId = state.activePlayerId ?? state.players?.[state.currentPlayerIndex ?? 0]?.id;
-    if (activeId && room.isBot(activeId)) {
-      return activeId;
+    // Simultaneous-action phases (e.g. Night of the Ninja drafting/declarations)
+    // list every actor that still needs to submit in `pendingPlayers`.
+    if (Array.isArray(state.pendingPlayers) && state.pendingPlayers.length > 0) {
+      return state.pendingPlayers.filter(id => room.isBot(id));
     }
-    return null;
+
+    // Games that track `activePlayerId` explicitly (including `null` during
+    // simultaneous or finished phases) must not fall back to players[0].
+    if (state.activePlayerId !== undefined) {
+      return state.activePlayerId && room.isBot(state.activePlayerId)
+        ? [state.activePlayerId]
+        : [];
+    }
+
+    const indexedId = state.players?.[state.currentPlayerIndex ?? 0]?.id;
+    return indexedId && room.isBot(indexedId) ? [indexedId] : [];
   }
 
   private tickRoom(room: BotRoom): void {
@@ -119,8 +134,8 @@ export class BotController {
       this.idleStates.set(room, rawState);
       return;
     }
-    const actorId = this.resolveBotActorId(room, state);
-    if (!actorId) {
+    const actorIds = this.resolveBotActorIds(room, state);
+    if (actorIds.length === 0) {
       this.idleStates.set(room, rawState);
       return;
     }
@@ -129,19 +144,33 @@ export class BotController {
     if (!strategy) return;
 
     const engine = room.getEngine() as IGameEngine<IGameState, IPlayerAction, IGameEvent>;
-    let action: IPlayerAction;
-    try {
-      action = strategy.decide(state, actorId, engine);
-    } catch {
-      // Defensive: a throwing strategy must never crash the sweep or kill the server.
-      return;
+    const initialPhase = state.phase;
+    const initialTurnPhase = state.turnPhase;
+
+    for (const actorId of actorIds) {
+      const latestState = room.getState() as BotRoomState;
+      if (latestState.status !== 'IN_PROGRESS') break;
+      // If a previous actor in this tick transitioned the phase (e.g. completing
+      // a simultaneous draft pass or advancing ROUND_SUMMARY), wait for the next
+      // tick before acting in the new phase.
+      if (latestState.phase !== initialPhase || latestState.turnPhase !== initialTurnPhase) {
+        break;
+      }
+
+      let action: IPlayerAction;
+      try {
+        action = strategy.decide(latestState, actorId, engine);
+      } catch {
+        // Defensive: a throwing strategy must never crash the sweep or kill the server.
+        continue;
+      }
+
+      // Safety net: only dispatch a move the engine accepts. If the strategy is
+      // buggy, skip this actor (the next tick retries) instead of dispatching a
+      // rejected action that would spam the (botless) rejection channel.
+      if (!engine.isValidAction(latestState, action)) continue;
+
+      room.dispatch(action);
     }
-
-    // Safety net: only dispatch a move the engine accepts. If the strategy is
-    // buggy, skip this tick (the next tick retries) instead of dispatching a
-    // rejected action that would spam the (botless) rejection channel.
-    if (!engine.isValidAction(state, action)) return;
-
-    room.dispatch(action);
   }
 }

@@ -362,11 +362,12 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     if (this.turnTimeLimitMs <= 0) return;
     const state = this.state as unknown as {
       status?: string;
-      activePlayerId?: string;
+      activePlayerId?: string | null;
       currentPlayerIndex?: number;
       players?: ReadonlyArray<{ id: string; status?: string }>;
       turnPhase?: string;
       pendingDiscards?: Readonly<Record<string, number>>;
+      pendingPlayers?: readonly string[];
     };
     // Only enforce the timer while a game is actively in progress; otherwise
     // (lobby, finished) never force a turn. The timer itself is kept alive by
@@ -383,7 +384,16 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     const activeId = state.activePlayerId ?? (state.players && state.players[state.currentPlayerIndex || 0]?.id);
 
     let forcedAction: unknown;
-    if (this.gameType === 'catan' && state.turnPhase && state.turnPhase !== 'MAIN_TURN') {
+    if (this.gameType === 'night-of-the-ninja') {
+      const targetId = (state.pendingPlayers && state.pendingPlayers.length > 0)
+        ? state.pendingPlayers[0]
+        : state.activePlayerId;
+      if (!targetId) {
+        this.turnStartedAt = Date.now();
+        return;
+      }
+      forcedAction = { type: 'FORCE_TIMEOUT_STEP', playerId: targetId };
+    } else if (this.gameType === 'catan' && state.turnPhase && state.turnPhase !== 'MAIN_TURN') {
       const targetId = state.turnPhase === 'DISCARD_PHASE'
         ? Object.keys(state.pendingDiscards ?? {})[0]
         : activeId;

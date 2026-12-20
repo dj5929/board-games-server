@@ -256,17 +256,33 @@ export class RoomManager {
            }
         }
 
-        // Forfeit on 5-min disconnect for active (or pending-discard) player
+        // Forfeit on 5-min disconnect for active (or pending-discard / pending-step) player
         const state = room.getState() as unknown as {
           status?: string;
-          activePlayerId?: string;
+          phase?: string;
+          activePlayerId?: string | null;
           currentPlayerIndex?: number;
           players?: ReadonlyArray<{ id: string }>;
           turnPhase?: string;
           pendingDiscards?: Readonly<Record<string, number>>;
+          pendingPlayers?: readonly string[];
         };
         if (state && (!state.status || state.status === 'IN_PROGRESS')) {
-          if (room.gameType === 'catan' && state.turnPhase === 'DISCARD_PHASE') {
+          if (room.gameType === 'night-of-the-ninja') {
+            const targets = (state.pendingPlayers && state.pendingPlayers.length > 0)
+              ? state.pendingPlayers
+              : (state.activePlayerId ? [state.activePlayerId] : []);
+            for (const targetId of targets) {
+              const latestState = room.getState() as unknown as { status?: string; phase?: string };
+              if (latestState.status !== 'IN_PROGRESS' || latestState.phase !== state.phase) break;
+              const disconnectedAt = room.disconnectedAt.get(targetId);
+              if (disconnectedAt && now - disconnectedAt > 5 * 60 * 1000) {
+                this.logger.log(`[RoomManager] Player ${targetId} in room ${id} disconnected for >5 mins. Forfeiting step.`);
+                room.disconnectedAt.delete(targetId);
+                room.dispatch({ type: 'FORCE_TIMEOUT_STEP', playerId: targetId } as any);
+              }
+            }
+          } else if (room.gameType === 'catan' && state.turnPhase === 'DISCARD_PHASE') {
             for (const discarderId of Object.keys(state.pendingDiscards ?? {})) {
               const disconnectedAt = room.disconnectedAt.get(discarderId);
               if (disconnectedAt && now - disconnectedAt > 5 * 60 * 1000) {

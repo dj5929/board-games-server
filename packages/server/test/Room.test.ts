@@ -3,6 +3,7 @@ import { Room, createChatMessage, MAX_CHAT_LENGTH, MAX_CHAT_HISTORY, generateRoo
 import { RedisStore } from '../src/RedisStore';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
+import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
 describe('Room', () => {
   it('should initialize state correctly', () => {
@@ -754,6 +755,42 @@ describe('Room', () => {
       expect(send1.mock.calls[0]![0]).toBe(send2.mock.calls[0]![0]);
       expect(send1.mock.calls[0]![0]).toBe(sendSpec.mock.calls[0]![0]);
       spy.mockRestore();
+    });
+
+    it('projects per-player hidden info and forces timeout steps for night-of-the-ninja', () => {
+      const rng = { next: () => 0.3 };
+      const room = new Room('ninja-room', 'night-of-the-ninja', NightOfTheNinjaEngine as any, rng, ['p1', 'p2', 'p3', 'p4'], undefined, {
+        turnTimeLimitMs: 10000
+      });
+
+      const p1Send = vi.fn();
+      const p2Send = vi.fn();
+      const specSend = vi.fn();
+      room.addConnection('p1', { send: p1Send });
+      room.addConnection('p2', { send: p2Send });
+      room.addSpectatorConnection('spec-1', { send: specSend });
+
+      const p1View = JSON.parse(p1Send.mock.calls[0]![0]!).state;
+      const p2View = JSON.parse(p2Send.mock.calls[0]![0]!).state;
+      const specView = JSON.parse(specSend.mock.calls[0]![0]!).state;
+
+      expect(p1View.players[0].hand).toHaveLength(3);
+      expect(p1View.players[1].hand).toHaveLength(0);
+      expect(p2View.players[1].hand).toHaveLength(3);
+      expect(p2View.players[0].hand).toHaveLength(0);
+      expect(specView.players[0].houseCard).toBeNull();
+      expect(specView.players[0].hand).toHaveLength(0);
+
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(room.turnStartedAt + 11000);
+        (room as any).checkTurnTimeout();
+        const after = room.getState() as any;
+        expect(after.pendingPlayers).not.toContain('p1');
+        expect(after.pendingPlayers).toEqual(['p2', 'p3', 'p4']);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

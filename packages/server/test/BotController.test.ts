@@ -4,7 +4,8 @@ import { Room } from '../src/Room';
 import { BotController } from '../src/BotController';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
-import { CatanBot, MonopolyBot } from '@packages/ai';
+import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
+import { CatanBot, MonopolyBot, NightOfTheNinjaBot } from '@packages/ai';
 
 // Deterministic rng that yields dice (1,3) = 4 on EVERY roll (no doubles), so
 // the turn advances cleanly on END_TURN. The alternation is infinite because
@@ -260,6 +261,48 @@ describe('BotController', () => {
       vi.useRealTimers();
       controller.stop();
     }
+    manager.stopCleanup();
+  });
+
+  it('dispatches all pending bots in one tick and halts when only humans remain in pendingPlayers', () => {
+    const manager = new RoomManager();
+    const ninjaRoom = new Room('ninja-pending', 'night-of-the-ninja', NightOfTheNinjaEngine as any, makeRng(), ['p1', 'p2', 'p3', 'p4'], undefined, {
+      botSeats: ['p2', 'p3', 'p4']
+    });
+    manager.createRoom(ninjaRoom);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot() as any);
+
+    // Tick 1: bots p2, p3, p4 all submit their draft picks, leaving only human p1
+    controller.tick();
+    const stateAfter = ninjaRoom.getState() as any;
+    expect(stateAfter.phase).toBe('DRAFT_PASS_1');
+    expect(stateAfter.pendingPlayers).toEqual(['p1']);
+
+    // Tick 2: p1 is human and activePlayerId is null -> must not fall back to p1/bot
+    const dispatchSpy = vi.spyOn(ninjaRoom, 'dispatch');
+    controller.tick();
+    expect(dispatchSpy).not.toHaveBeenCalled();
+
+    manager.stopCleanup();
+  });
+
+  it('completes an all-bot simultaneous phase in one tick without leaking into the next phase', () => {
+    const manager = new RoomManager();
+    const ninjaRoom = new Room('ninja-all-bots', 'night-of-the-ninja', NightOfTheNinjaEngine as any, makeRng(), ['p1', 'p2', 'p3', 'p4'], undefined, {
+      botSeats: ['p1', 'p2', 'p3', 'p4']
+    });
+    manager.createRoom(ninjaRoom);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot() as any);
+
+    controller.tick();
+    const state = ninjaRoom.getState() as any;
+    expect(state.phase).toBe('DRAFT_PASS_2');
+    expect(state.pendingPlayers).toEqual(['p1', 'p2', 'p3', 'p4']);
+
     manager.stopCleanup();
   });
 });

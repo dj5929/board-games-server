@@ -27,6 +27,7 @@ const GAME_BADGE: Record<GameType, { bg: string; initial: string }> = {
   'monopoly': { bg: 'bg-blue-600', initial: 'M' },
   'catan': { bg: 'bg-orange-600', initial: 'C' },
   'scotland-yard': { bg: 'bg-green-700', initial: 'SY' },
+  'night-of-the-ninja': { bg: 'bg-red-700', initial: 'NN' },
 };
 
 interface Props {

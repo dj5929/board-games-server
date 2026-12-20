@@ -93,6 +93,11 @@ describe('POST /rooms', () => {
 
     const catanRoom = await createRoom({ gameType: 'catan', playerCount: 3 });
     expect(catanRoom.gameType).toBe('catan');
+
+    const ninjaRoom = await createRoom({ gameType: 'night-of-the-ninja', playerCount: 5 });
+    expect(ninjaRoom.gameType).toBe('night-of-the-ninja');
+    expect(ninjaRoom.playerIds).toEqual(['p1', 'p2', 'p3', 'p4', 'p5']);
+    roomManager.removeRoom(ninjaRoom.roomId);
   });
 
   it('rejects player counts outside a game\'s allowed range with a 400', async () => {
@@ -107,6 +112,14 @@ describe('POST /rooms', () => {
     const res3 = await app.inject({ method: 'POST', url: '/rooms', payload: { gameType: 'monopoly', playerCount: 1 } });
     expect(res3.statusCode).toBe(400);
     expect(res3.json()).toEqual({ error: 'Monopoly requires 2 to 8 players.' });
+
+    const res4 = await app.inject({ method: 'POST', url: '/rooms', payload: { gameType: 'night-of-the-ninja', playerCount: 3 } });
+    expect(res4.statusCode).toBe(400);
+    expect(res4.json()).toEqual({ error: 'Night of the Ninja requires 4 to 11 players.' });
+
+    const res5 = await app.inject({ method: 'POST', url: '/rooms', payload: { gameType: 'night-of-the-ninja', playerCount: 12 } });
+    expect(res5.statusCode).toBe(400);
+    expect(res5.json()).toEqual({ error: 'Night of the Ninja requires 4 to 11 players.' });
   });
 
   it('rejects unknown game types with a 400', async () => {
@@ -826,5 +839,29 @@ describe('room codes & invite links (Phase 40)', () => {
     expect(join.statusCode).toBe(404);
     const spec = await app.inject({ method: 'POST', url: '/rooms/ZZZZZZ/spectate' });
     expect(spec.statusCode).toBe(404);
+  });
+});
+
+describe('Night of the Ninja WebSocket integration', () => {
+  it('accepts a valid DRAFT_PICK over WS and preserves per-player projections', async () => {
+    const room = await createRoom({ gameType: 'night-of-the-ninja', playerCount: 4 });
+    const p1 = openSocket(`${baseWsUrl}/rooms/${room.roomId}/ws?playerId=${room.playerId}&token=${room.sessionToken}`);
+    await waitForOpen(p1.ws);
+    await waitUntil(() => p1.messages.length >= 1);
+
+    const initial = JSON.parse(p1.messages[0]!).state;
+    expect(initial.phase).toBe('DRAFT_PASS_1');
+    expect(initial.players[0].hand).toHaveLength(3);
+    expect(initial.players[1].hand).toHaveLength(0);
+
+    const cardId = initial.players[0].hand[0].id;
+    p1.ws.send(JSON.stringify({ type: 'DRAFT_PICK', playerId: 'p1', cardId }));
+
+    await waitUntil(() => p1.messages.length >= 2);
+    const updated = JSON.parse(p1.messages[1]!).state;
+    expect(updated.pendingPlayers).not.toContain('p1');
+    expect(updated.pendingDraftPicks.p1).toBe(cardId);
+
+    roomManager.removeRoom(room.roomId);
   });
 });

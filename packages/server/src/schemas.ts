@@ -74,8 +74,38 @@ export const scotlandYardActionSchema = z.discriminatedUnion('type', [
   z.object({ ...baseAction, type: z.literal('RESTART_GAME') }),
 ]);
 
+const resolveCardPayloadSchema = z.discriminatedUnion('subType', [
+  z.object({ subType: z.literal('SELECT_TARGET'), targetId: idSchema }),
+  z.object({ subType: z.literal('MYSTIC_PICK'), targetId: idSchema, cardIndex: nonnegativeInt.optional() }),
+  z.object({ subType: z.literal('SHAPESHIFTER_PICK'), targetAId: idSchema, targetBId: idSchema }),
+  z.object({ subType: z.literal('SHAPESHIFTER_DECIDE'), swap: z.boolean() }),
+  z.object({ subType: z.literal('GRAVE_DIGGER_PICK'), cardId: idSchema, playImmediately: z.boolean() }),
+  z.object({ subType: z.literal('TROUBLEMAKER_DECIDE'), reveal: z.boolean() }),
+  z.object({
+    subType: z.literal('SPIRIT_MERCHANT_PICK'),
+    targetId: idSchema,
+    mode: z.enum(['HOUSE', 'HONOR_TOKEN']),
+    tokenIndex: nonnegativeInt.optional()
+  }),
+  z.object({ subType: z.literal('SPIRIT_MERCHANT_DECIDE'), swap: z.boolean(), actorTokenIndex: nonnegativeInt.optional() }),
+  z.object({ subType: z.literal('THIEF_STEAL'), targetId: idSchema, tokenIndex: nonnegativeInt }),
+  z.object({ subType: z.literal('SHINOBI_DECIDE'), kill: z.boolean() }),
+]);
+
+export const nightOfTheNinjaActionSchema = z.discriminatedUnion('type', [
+  z.object({ ...baseAction, type: z.literal('DRAFT_PICK'), cardId: idSchema }),
+  z.object({ ...baseAction, type: z.literal('DECLARE_NIGHT_CARDS'), cardIds: z.array(idSchema).max(33) }),
+  z.object({ ...baseAction, type: z.literal('RESOLVE_CARD_ACTION'), payload: resolveCardPayloadSchema }),
+  z.object({ ...baseAction, type: z.literal('PLAY_REACT'), cardId: idSchema }),
+  z.object({ ...baseAction, type: z.literal('PASS_REACT') }),
+  z.object({ ...baseAction, type: z.literal('NEXT_ROUND') }),
+  z.object({ ...baseAction, type: z.literal('FORCE_TIMEOUT_STEP') }),
+  z.object({ ...baseAction, type: z.literal('RESTART_GAME') }),
+]);
+
 export const actionSchemaByGame: Record<GameType, z.ZodType> = {
   'monopoly': monopolyActionSchema,
   'catan': catanActionSchema,
   'scotland-yard': scotlandYardActionSchema,
+  'night-of-the-ninja': nightOfTheNinjaActionSchema,
 };
