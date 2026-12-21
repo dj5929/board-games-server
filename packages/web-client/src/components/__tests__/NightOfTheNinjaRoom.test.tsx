@@ -813,4 +813,28 @@ describe('NightOfTheNinjaRoom', () => {
     expect(hotWs.sent).toContain(JSON.stringify({ type: 'NEXT_ROUND', playerId: 'p3' }));
     expect(hotWs.sent).not.toContain(JSON.stringify({ type: 'NEXT_ROUND', playerId: 'p4' }));
   });
+
+  it('preserves in-progress card selections across same-phase STATE_UPDATE broadcasts', async () => {
+    const ws = renderRoom();
+    const s1 = makeProjectedState();
+    const card0 = s1.players[0]!.hand[0]!;
+
+    act(() => ws.simulateMessage({ type: 'STATE_UPDATE', state: s1, spectatorCount: 0 }));
+    await screen.findByText(/Draft Pass 1/);
+
+    const cardBtn = screen.getAllByRole('button', { name: new RegExp(card0.name) })[0]!;
+    fireEvent.click(cardBtn);
+    expect(screen.getByRole('button', { name: 'Confirm Draft Pick' })).toBeEnabled();
+
+    // Another player (p2) finishes picking or a spectator joins -> same round/phase/nightStep
+    const samePhaseUpdate = makeProjectedState({ pendingPlayers: [P1, P3, P4] });
+    act(() => ws.simulateMessage({ type: 'STATE_UPDATE', state: samePhaseUpdate, spectatorCount: 1 }));
+    expect(screen.getByRole('button', { name: 'Confirm Draft Pick' })).toBeEnabled();
+
+    // Advancing to DRAFT_PASS_2 clears the prior selection
+    const nextPhaseUpdate = makeProjectedState({ phase: 'DRAFT_PASS_2' });
+    act(() => ws.simulateMessage({ type: 'STATE_UPDATE', state: nextPhaseUpdate, spectatorCount: 1 }));
+    await screen.findByText(/Draft Pass 2/);
+    expect(screen.getByRole('button', { name: 'Confirm Draft Pick' })).toBeDisabled();
+  });
 });

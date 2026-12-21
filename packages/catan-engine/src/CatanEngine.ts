@@ -9,6 +9,12 @@ function isValidResource(resource: string): resource is TradeableResource {
   return VALID_RESOURCES.has(resource);
 }
 
+function getOwn<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 function isValidResourceMap(resources: Record<string, number> | undefined | null): boolean {
   if (!resources || typeof resources !== 'object') return false;
   return Object.entries(resources).every(([res, count]) =>
@@ -77,10 +83,10 @@ function calculateLongestRoad(playerId: PlayerId, board: ICatanState['board']): 
 }
 
 function isLegalInitialVertex(board: ICatanState['board'], vertexId: string): boolean {
-  const vertex = board.vertices[vertexId];
-  if (!vertex || vertex.building) return false;
-  const adjacentVertices = boardGraph.vertices[vertexId]?.adjacentVertices ?? [];
-  return !adjacentVertices.some(adj => board.vertices[adj]?.building);
+  const vertex = getOwn(board.vertices, vertexId);
+  const graphVertex = getOwn(boardGraph.vertices, vertexId);
+  if (!vertex || !graphVertex || vertex.building) return false;
+  return !graphVertex.adjacentVertices.some(adj => board.vertices[adj]?.building);
 }
 
 function advanceInitialPlacement(nextState: MutableCatanState, currentState: Readonly<ICatanState>) {
@@ -119,12 +125,14 @@ function isEdgeConnectedToNetwork(
   playerId: PlayerId,
   additionallyOwned: string[] = []
 ): boolean {
+  const graphEdge = getOwn(boardGraph.edges, edgeId);
+  if (!graphEdge) return false;
   const owned = new Set<string>(additionallyOwned);
-  for (const vId of boardGraph.edges[edgeId]!.adjacentVertices) {
+  for (const vId of graphEdge.adjacentVertices) {
     const v = board.vertices[vId];
     if (v && v.owner === playerId) return true;
   }
-  for (const vId of boardGraph.edges[edgeId]!.adjacentVertices) {
+  for (const vId of graphEdge.adjacentVertices) {
     for (const adjEdgeId of boardGraph.vertices[vId]!.adjacentEdges) {
       if (owned.has(adjEdgeId)) return true;
       if (board.edges[adjEdgeId]?.owner === playerId) return true;
@@ -399,12 +407,12 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         if (currentState.placementStep !== 'SETTLEMENT') return { success: false, error: 'Must place a road first' };
 
         const vertexId = action.vertexId;
-        const vertex = nextBoard.vertices[vertexId];
-        if (!vertex) return { success: false, error: 'Invalid vertex' };
+        const vertex = getOwn(nextBoard.vertices, vertexId);
+        const graphVertex = getOwn(boardGraph.vertices, vertexId);
+        if (!vertex || !graphVertex) return { success: false, error: 'Invalid vertex' };
         if (vertex.building) return { success: false, error: 'Vertex is already occupied' };
 
-        const adjacentVertices = boardGraph.vertices[vertexId]!.adjacentVertices;
-        for (const adj of adjacentVertices) {
+        for (const adj of graphVertex.adjacentVertices) {
           if (nextBoard.vertices[adj]?.building) {
             return { success: false, error: 'Distance rule violated' };
           }
@@ -427,13 +435,14 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         if (currentState.placementStep !== 'ROAD') return { success: false, error: 'Must place a settlement first' };
 
         const edgeId = action.edgeId;
-        const edge = nextBoard.edges[edgeId];
+        const edge = getOwn(nextBoard.edges, edgeId);
         if (!edge) return { success: false, error: 'Invalid edge' };
         if (edge.owner) return { success: false, error: 'Edge already occupied' };
 
         const pendingVertexId = currentState.pendingRoadVertex;
         if (!pendingVertexId) return { success: false, error: 'No settlement to attach road to' };
-        if (!boardGraph.vertices[pendingVertexId]!.adjacentEdges.includes(edgeId)) {
+        const pendingGraph = getOwn(boardGraph.vertices, pendingVertexId);
+        if (!pendingGraph || !pendingGraph.adjacentEdges.includes(edgeId)) {
           return { success: false, error: 'Road must connect to your settlement' };
         }
 
@@ -543,19 +552,18 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         }
 
         const vertexId = action.vertexId;
-        const vertex = nextBoard.vertices[vertexId];
-        if (!vertex) return { success: false, error: 'Invalid vertex' };
+        const vertex = getOwn(nextBoard.vertices, vertexId);
+        const graphVertex = getOwn(boardGraph.vertices, vertexId);
+        if (!vertex || !graphVertex) return { success: false, error: 'Invalid vertex' };
         if (vertex.building) return { success: false, error: 'Vertex is already occupied' };
 
-        const adjacentVertices = boardGraph.vertices[vertexId]!.adjacentVertices;
-        for (const adj of adjacentVertices) {
+        for (const adj of graphVertex.adjacentVertices) {
           if (nextBoard.vertices[adj]?.building) {
             return { success: false, error: 'Distance rule violated' };
           }
         }
         
-        const adjacentEdges = boardGraph.vertices[vertexId]!.adjacentEdges;
-        const hasConnectedRoad = adjacentEdges.some(edgeId => nextBoard.edges[edgeId]?.owner === action.playerId);
+        const hasConnectedRoad = graphVertex.adjacentEdges.some(edgeId => nextBoard.edges[edgeId]?.owner === action.playerId);
         
         const playerHasAnyRoads = Object.values(nextBoard.edges).some(e => e.owner === action.playerId);
         if (playerHasAnyRoads && !hasConnectedRoad) {
@@ -588,7 +596,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         }
 
         const edgeId = action.edgeId;
-        const edge = nextBoard.edges[edgeId];
+        const edge = getOwn(nextBoard.edges, edgeId);
         if (!edge) return { success: false, error: 'Invalid edge' };
         if (edge.owner) return { success: false, error: 'Edge already occupied' };
 
@@ -623,7 +631,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         }
 
         const vertexId = action.vertexId;
-        const vertex = nextBoard.vertices[vertexId];
+        const vertex = getOwn(nextBoard.vertices, vertexId);
         if (!vertex) return { success: false, error: 'Invalid vertex' };
         if (vertex.owner !== action.playerId || vertex.building !== 'SETTLEMENT') {
           return { success: false, error: 'Must have a settlement to upgrade' };
@@ -915,7 +923,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
           return { success: false, error: 'Duplicate road placement' };
         }
         for (const edgeId of edges) {
-          const edge = nextBoard.edges[edgeId];
+          const edge = getOwn(nextBoard.edges, edgeId);
           if (!edge) return { success: false, error: `Invalid edge ${edgeId}` };
           if (edge.owner) return { success: false, error: `Edge ${edgeId} already occupied` };
         }

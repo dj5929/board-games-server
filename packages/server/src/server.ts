@@ -82,99 +82,108 @@ export const buildApp = (logger: boolean = true) => {
   fastify.register(rateLimit, { max: 100, timeWindow: '1 minute' });
   fastify.register(fastifyWebsocket);
 
-  fastify.post<{ Body: { playerCount?: number; gameType?: string; hotSeat?: boolean; bots?: string[]; isPublic?: boolean } }>('/rooms', async (request, reply) => {
-    const body = request.body || {};
-    const gameType = body.gameType || 'monopoly';
+  // Register routes inside an async plugin so @fastify/rate-limit has finished
+  // installing its onRoute hook before any route is declared.
+  fastify.register(async function (fastify) {
+    fastify.post<{ Body: { playerCount?: number; gameType?: string; hotSeat?: boolean; bots?: string[]; isPublic?: boolean } }>('/rooms', async (request, reply) => {
+      const body = request.body || {};
+      const gameType = body.gameType || 'monopoly';
 
-    if (!isGameType(gameType)) {
-      return reply.status(400).send({ error: 'Unknown game type' });
-    }
+      if (!isGameType(gameType)) {
+        return reply.status(400).send({ error: 'Unknown game type' });
+      }
 
-    const config = GAME_CONFIGS[gameType];
-    const playerCount = body.playerCount ?? config.minPlayers;
+      const config = GAME_CONFIGS[gameType];
+      const playerCount = body.playerCount ?? config.minPlayers;
 
-    if (typeof playerCount !== 'number' || !Number.isInteger(playerCount) ||
-        playerCount < config.minPlayers || playerCount > config.maxPlayers) {
-      return reply.status(400).send({
-        error: `${GAME_CONFIGS[gameType].label} requires ${config.minPlayers} to ${config.maxPlayers} players.`
-      });
-    }
+      if (typeof playerCount !== 'number' || !Number.isInteger(playerCount) ||
+          playerCount < config.minPlayers || playerCount > config.maxPlayers) {
+        return reply.status(400).send({
+          error: `${GAME_CONFIGS[gameType].label} requires ${config.minPlayers} to ${config.maxPlayers} players.`
+        });
+      }
 
-    const playerIds = Array.from({ length: playerCount }, (_, i) => `p${i + 1}`);
+      const playerIds = Array.from({ length: playerCount }, (_, i) => `p${i + 1}`);
 
-    // Bot seats fill unspecified player slots; unknown ids (not real seats) are ignored.
-    const botSeats = Array.isArray(body.bots) ? body.bots.filter(id => playerIds.includes(id)) : [];
+      // Bot seats fill unspecified player slots; unknown ids (not real seats) are ignored.
+      const botSeats = Array.isArray(body.bots) ? body.bots.filter(id => playerIds.includes(id)) : [];
 
-    const roomId = crypto.randomUUID();
+      const roomId = crypto.randomUUID();
 
-    const engine = ENGINES[gameType];
-    if (!engine) {
-      return reply.status(400).send({ error: 'Unknown game type' });
-    }
+      const engine = Object.prototype.hasOwnProperty.call(ENGINES, gameType) ? ENGINES[gameType] : undefined;
+      if (!engine) {
+        return reply.status(400).send({ error: 'Unknown game type' });
+      }
 
-    // Hot-seat rooms are driven by a single shared browser, so the creator's
-    // session may act for any seat (see the WS dispatch rule below).
-    const isHotSeat = body.hotSeat === true;
-    const isPublic = body.isPublic === true;
+      // Hot-seat rooms are driven by a single shared browser, so the creator's
+      // session may act for any seat (see the WS dispatch rule below).
+      const isHotSeat = body.hotSeat === true;
+      const isPublic = body.isPublic === true;
 
-    // Shareable short code for invite links (`?join=<code>`). Regenerate on the
-    // (astronomically unlikely) collision with a live room's code.
-    let roomCode = generateRoomCode();
-    while (roomManager.getRoomByCode(roomCode)) {
-      roomCode = generateRoomCode();
-    }
+      // Shareable short code for invite links (`?join=<code>`). Regenerate on the
+      // (astronomically unlikely) collision with a live room's code.
+      let roomCode = generateRoomCode();
+      while (roomManager.getRoomByCode(roomCode)) {
+        roomCode = generateRoomCode();
+      }
 
-    const room = new Room<IGameState, IPlayerAction, IGameEvent>(
-      roomId, gameType, engine, CryptoRandomProvider, playerIds, undefined,
-      { isHotSeat, ownerPlayerId: isHotSeat ? playerIds[0]! : null, turnTimeLimitMs: TURN_TIME_LIMIT_MS, botSeats, isPublic, roomCode }
-    );
-    roomManager.createRoom(room);
+      const room = new Room<IGameState, IPlayerAction, IGameEvent>(
+        roomId, gameType, engine, CryptoRandomProvider, playerIds, undefined,
+        { isHotSeat, ownerPlayerId: isHotSeat ? playerIds[0]! : null, turnTimeLimitMs: TURN_TIME_LIMIT_MS, botSeats, isPublic, roomCode }
+      );
+      roomManager.createRoom(room);
 
-    // Auto-join the creator to the first available slot
-    const playerId = playerIds[0]!;
-    const sessionToken = room.issueSessionToken(playerId);
+      // Auto-join the creator to the first available slot
+      const playerId = playerIds[0]!;
+      const sessionToken = room.issueSessionToken(playerId);
 
-    return { roomId, roomCode, playerIds, gameType, isHotSeat, isPublic, playerId, sessionToken };
-  });
+      return { roomId, roomCode, playerIds, gameType, isHotSeat, isPublic, playerId, sessionToken };
+    });
 
-  fastify.get<{ Querystring: { gameType?: string } }>('/rooms', async (request) => {
-    const gameType = request.query.gameType;
-    let rooms = roomManager.listPublicRooms();
-    if (gameType && isGameType(gameType)) {
-      rooms = rooms.filter(r => r.gameType === gameType);
-    }
-    return { rooms };
-  });
+    fastify.get<{ Querystring: { gameType?: string } }>('/rooms', async (request, reply) => {
+      const gameType = request.query.gameType;
+      if (gameType !== undefined && gameType !== '') {
+        if (!isGameType(gameType)) {
+          return reply.status(400).send({ error: 'Unknown game type' });
+        }
+      }
+      let rooms = roomManager.listPublicRooms();
+      if (gameType && isGameType(gameType)) {
+        rooms = rooms.filter(r => r.gameType === gameType);
+      }
+      return { rooms };
+    });
 
-  fastify.post<{ Params: { roomId: string } }>('/rooms/:roomId/join', async (request, reply) => {
-    // The param accepts either the full UUID id or the shareable invite code.
-    const room = roomManager.resolveRoom(request.params.roomId);
+    fastify.post<{ Params: { roomId: string } }>('/rooms/:roomId/join', async (request, reply) => {
+      // The param accepts either the full UUID id or the shareable invite code.
+      const room = roomManager.resolveRoom(request.params.roomId);
 
-    if (!room) {
-      return reply.status(404).send({ error: 'Room not found' });
-    }
+      if (!room) {
+        return reply.status(404).send({ error: 'Room not found' });
+      }
 
-    const availableId = room.getAvailablePlayerId();
-    if (!availableId) {
-      return reply.status(400).send({ error: 'Room is full' });
-    }
+      const availableId = room.getAvailablePlayerId();
+      if (!availableId) {
+        return reply.status(400).send({ error: 'Room is full' });
+      }
 
-    const sessionToken = room.issueSessionToken(availableId);
-    return { roomId: room.id, roomCode: room.roomCode, playerId: availableId, gameType: room.gameType, sessionToken };
-  });
+      const sessionToken = room.issueSessionToken(availableId);
+      return { roomId: room.id, roomCode: room.roomCode, playerId: availableId, gameType: room.gameType, sessionToken };
+    });
 
-  fastify.post<{ Params: { roomId: string } }>('/rooms/:roomId/spectate', async (request, reply) => {
-    // The param accepts either the full UUID id or the shareable invite code.
-    const room = roomManager.resolveRoom(request.params.roomId);
+    fastify.post<{ Params: { roomId: string } }>('/rooms/:roomId/spectate', async (request, reply) => {
+      // The param accepts either the full UUID id or the shareable invite code.
+      const room = roomManager.resolveRoom(request.params.roomId);
 
-    if (!room) {
-      return reply.status(404).send({ error: 'Room not found' });
-    }
+      if (!room) {
+        return reply.status(404).send({ error: 'Room not found' });
+      }
 
-    // Spectators may watch any room at any time — full games, hot-seat games,
-    // bot-filled games — without ever occupying a seat.
-    const { spectatorId, token } = room.issueSpectatorToken();
-    return { roomId: room.id, roomCode: room.roomCode, gameType: room.gameType, spectatorId, token };
+      // Spectators may watch any room at any time — full games, hot-seat games,
+      // bot-filled games — without ever occupying a seat.
+      const { spectatorId, token } = room.issueSpectatorToken();
+      return { roomId: room.id, roomCode: room.roomCode, gameType: room.gameType, spectatorId, token };
+    });
   });
 
   fastify.register(async function (fastify) {
@@ -246,7 +255,7 @@ export const buildApp = (logger: boolean = true) => {
         socket.on('close', (code, reason) => {
           clearInterval(pingInterval);
           fastify.log.info(`[WS] Spectator ${spectatorId} disconnected from room ${roomId}. Code: ${code}, Reason: ${reason}`);
-          room.removeSpectatorConnection(spectatorId);
+          room.removeSpectatorConnection(spectatorId, connection);
         });
         socket.on('error', (err) => {
           fastify.log.error(`[WS] Error for room ${roomId}: ${err.message}`);
@@ -341,7 +350,7 @@ export const buildApp = (logger: boolean = true) => {
       socket.on('close', (code, reason) => {
         clearInterval(pingInterval);
         fastify.log.info(`[WS] Connection closed for room ${roomId} player ${playerId}. Code: ${code}, Reason: ${reason}`);
-        room.removeConnection(playerId);
+        room.removeConnection(playerId, connection);
       });
 
       socket.on('error', (err) => {

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { buildApp } from '../src/server';
 import { roomManager } from '../src/RoomManager';
 
-const app = buildApp(false);
+let app = buildApp(false);
 let baseWsUrl = '';
 
 const liveSockets = new Set<WebSocket>();
@@ -640,6 +640,14 @@ describe('WebSocket /rooms/:roomId/ws', () => {
 });
 
 describe('in-room chat (Phase 38)', () => {
+  beforeAll(async () => {
+    await app.close();
+    app = buildApp(false);
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address() as AddressInfo;
+    baseWsUrl = `ws://127.0.0.1:${address.port}`;
+  });
+
   it('relays a player chat line to every player and spectator', async () => {
     const room = await createRoom({ playerCount: 2 });
     const p1 = openSocket(`${baseWsUrl}/rooms/${room.roomId}/ws?playerId=${room.playerId}&token=${room.sessionToken}`);

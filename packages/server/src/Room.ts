@@ -112,6 +112,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   // Dirty-flag persistence: back-to-back saveState() calls (constructor write +
   // token issuance, connection events, every dispatch's state write) coalesce
   // into a single Redis write per microtask turn instead of N serialized writes.
+  private supersededCloses: Map<string, number> = new Map();
   private dirty = false;
   private saveScheduled = false;
   private isRehydrated = false;
@@ -283,12 +284,13 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
 
   public addConnection(playerId: string, connection: IClientConnection) {
     const existing = this.connections.get(playerId);
-    if (existing && existing !== connection && typeof (existing as { close?: () => void }).close === 'function') {
-      (existing as { close: () => void }).close();
-    }
     const noPlayers = this.connections.size === 0;
     const noClients = this.connectionCount() === 0;
     this.connections.set(playerId, connection);
+    if (existing && existing !== connection && typeof (existing as { close?: () => void }).close === 'function') {
+      this.supersededCloses.set(playerId, (this.supersededCloses.get(playerId) ?? 0) + 1);
+      (existing as { close: () => void }).close();
+    }
     if (noClients && this.pubsub) {
       this.pubsub.subscribe(this.id, msg => this.deliverRemoteMessage(msg));
     }
@@ -302,7 +304,28 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.deliverStateToConnection(connection, this.effectiveViewerId(playerId), this.timerMeta());
   }
 
-  public removeConnection(playerId: string) {
+  public removeConnection(playerId: string, connection?: IClientConnection) {
+    if (connection !== undefined) {
+      if (this.connections.get(playerId) !== connection) {
+        const pending = this.supersededCloses.get(playerId) ?? 0;
+        if (pending > 1) {
+          this.supersededCloses.set(playerId, pending - 1);
+        } else {
+          this.supersededCloses.delete(playerId);
+        }
+        return;
+      }
+    } else {
+      const pending = this.supersededCloses.get(playerId) ?? 0;
+      if (pending > 0) {
+        if (pending > 1) {
+          this.supersededCloses.set(playerId, pending - 1);
+        } else {
+          this.supersededCloses.delete(playerId);
+        }
+        return;
+      }
+    }
     this.connections.delete(playerId);
     if (this.connections.size === 0) {
       this.stopTurnTimer();
@@ -334,7 +357,10 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.broadcastState(false);
   }
 
-  public removeSpectatorConnection(spectatorId: string) {
+  public removeSpectatorConnection(spectatorId: string, connection?: IClientConnection) {
+    if (connection !== undefined && this.spectatorConnections.get(spectatorId) !== connection) {
+      return;
+    }
     this.spectatorConnections.delete(spectatorId);
     if (this.connectionCount() === 0 && this.pubsub) {
       this.pubsub.unsubscribe(this.id);
@@ -345,6 +371,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   }
 
   public closeAllConnections() {
+    this.supersededCloses.clear();
     for (const conn of this.connections.values()) {
       if (typeof conn.close === 'function') {
         conn.close();
@@ -497,13 +524,22 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
   }
 
+  private safeSend(conn: IClientConnection, data: string): void {
+    try {
+      conn.send(data);
+    } catch {
+      // Ignore send errors on closing/broken sockets so one bad connection
+      // never aborts delivery to remaining clients or escapes dispatch().
+    }
+  }
+
   private broadcastRemoteEvents(events: E[]) {
     const payload = JSON.stringify({ type: 'EVENTS', events });
     for (const conn of this.connections.values()) {
-      conn.send(payload);
+      this.safeSend(conn, payload);
     }
     for (const conn of this.spectatorConnections.values()) {
-      conn.send(payload);
+      this.safeSend(conn, payload);
     }
   }
 
@@ -513,7 +549,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       conn = this.connections.get(this.ownerPlayerId);
     }
     if (conn && typeof conn.send === 'function') {
-      conn.send(JSON.stringify({ type: 'ACTION_REJECTED', error }));
+      this.safeSend(conn, JSON.stringify({ type: 'ACTION_REJECTED', error }));
     }
   }
 
@@ -535,7 +571,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     const stateForConn = typeof this.engine.getStateForPlayer === 'function'
       ? this.engine.getStateForPlayer(this.state, playerId(targetPlayerId))
       : this.state;
-    connection.send(this.stateMessage(stateForConn, timer, targetPlayerId));
+    this.safeSend(connection, this.stateMessage(stateForConn, timer, targetPlayerId));
   }
 
   private deliverStateToConnections(timer: unknown) {
@@ -544,10 +580,10 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       // No hidden info: serialize ONCE and reuse for all connections and spectators.
       const payload = this.stateMessage(this.state, timer);
       for (const conn of this.connections.values()) {
-        conn.send(payload);
+        this.safeSend(conn, payload);
       }
       for (const conn of this.spectatorConnections.values()) {
-        conn.send(payload);
+        this.safeSend(conn, payload);
       }
       return;
     }
@@ -560,10 +596,10 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     // reveal/finished turns) produce the same frame for every recipient.
     if (this.engine.hasSharedProjection || spectatorState === this.state) {
       for (const conn of this.connections.values()) {
-        conn.send(spectatorPayload);
+        this.safeSend(conn, spectatorPayload);
       }
       for (const conn of this.spectatorConnections.values()) {
-        conn.send(spectatorPayload);
+        this.safeSend(conn, spectatorPayload);
       }
       return;
     }
@@ -572,13 +608,13 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       const viewerId = this.effectiveViewerId(pid);
       const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(viewerId));
       if (stateForPlayer === spectatorState && viewerId === SPECTATOR_PLAYER_ID) {
-        conn.send(spectatorPayload);
+        this.safeSend(conn, spectatorPayload);
       } else {
-        conn.send(this.stateMessage(stateForPlayer, timer, viewerId));
+        this.safeSend(conn, this.stateMessage(stateForPlayer, timer, viewerId));
       }
     }
     for (const conn of this.spectatorConnections.values()) {
-      conn.send(spectatorPayload);
+      this.safeSend(conn, spectatorPayload);
     }
   }
 
@@ -604,10 +640,10 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   private broadcastEvents(events: E[]) {
     const payload = JSON.stringify({ type: 'EVENTS', events });
     for (const conn of this.connections.values()) {
-      conn.send(payload);
+      this.safeSend(conn, payload);
     }
     for (const conn of this.spectatorConnections.values()) {
-      conn.send(payload);
+      this.safeSend(conn, payload);
     }
     if (this.pubsub) {
       this.pubsub.publish(this.id, { state: this.state, events, timer: this.timerMeta() });
@@ -634,10 +670,10 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
     const payload = JSON.stringify({ type: 'CHAT_MESSAGE', message });
     for (const conn of this.connections.values()) {
-      conn.send(payload);
+      this.safeSend(conn, payload);
     }
     for (const conn of this.spectatorConnections.values()) {
-      conn.send(payload);
+      this.safeSend(conn, payload);
     }
   }
 
@@ -647,7 +683,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
    *  no pub/sub publish. No-op when nothing has been said yet. */
   public replayChatHistory(connection: IClientConnection): void {
     if (this.chatHistory.length === 0) return;
-    connection.send(JSON.stringify({ type: 'CHAT_HISTORY', messages: this.chatHistory.slice() }));
+    this.safeSend(connection, JSON.stringify({ type: 'CHAT_HISTORY', messages: this.chatHistory.slice() }));
   }
 
   /** Remember that a chat line was already relayed on this instance, capping the

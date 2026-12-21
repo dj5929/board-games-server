@@ -1,7 +1,12 @@
 # Testing & QA Rules
 
+See [docs/TESTING.md](../../docs/TESTING.md) for the complete testing guide and [COVERAGE.md](../../COVERAGE.md) for current metrics and the test matrix.
+
 * **Unit Testing First:** Write unit tests first (TDD).
 * **Test Logic Edge Cases:** Cross-reference official game rules and explicitly write test cases for edge conditions (e.g., Monopoly rent scaling/debt/even-build, Catan initial placement/longest-road ties/robber, Scotland Yard hidden-movement/trapped win conditions, Night of the Ninja 2-pass draft/abilities/reactions/house reveal).
-* **Keep Coverage Accurate:** Regenerate `npm run test:cov` and update [COVERAGE.md](../../COVERAGE.md) after adding or modifying tests.
+* **Layered QA Suite:** Baseline package tests live alongside `qa-*.test.ts` / `qa-*.test.tsx` files covering deterministic invariants, deep-freeze immutability, malformed/prototype-key inputs, hidden-information projection matrices, HTTP/WS integration, schemas, Redis/PubSub, stress/fault injection, and RTL components. Use seeded RNG and avoid brittle timing thresholds in pass/fail assertions.
+* **Known-Defect Reproductions:** Confirmed unresolved bugs are kept as normal failing tests in `qa-known-defects.test.ts` (currently BUG-001..BUG-010, 26 failing tests across 6 files). Never use `.skip`, `.todo`, `test.fails`, or weakened assertions to silence them. When a defect is fixed, make its reproduction pass and update the defect register, [COVERAGE.md](../../COVERAGE.md), and suite counts in docs. `npm test` intentionally exits non-zero while any known-defect reproduction fails.
+* **Keep Coverage Accurate:** Regenerate coverage with `npx vitest run --coverage --coverage.reportOnFailure` (needed while known-defect tests fail) and update [COVERAGE.md](../../COVERAGE.md) and [docs/TESTING.md](../../docs/TESTING.md) after adding or modifying tests.
 * **Pure Reducers:** All game rules and state transitions must be unit-tested strictly against pure engine reducers (`MonopolyEngine`, `CatanEngine`, `ScotlandYardEngine`, `NightOfTheNinjaEngine`).
-* **E2E UI Verification:** Full-stack browser flows (Lobby room browser, bots, chat, spectators) live under `ui-tests/`.
+* **Mutation & Live Infrastructure Checks:** Run `node scripts/qa-mutation.mjs` after changing guards/rules covered by the curated mutants; run `npx tsx scripts/qa-live-redis.mjs` after changing `RedisStore`/`PubSubManager` (requires `redis-server` on PATH).
+* **E2E UI Verification:** Full-stack browser flows (Lobby room browser, bots, chat, spectators, Night of the Ninja) live under `ui-tests/`; see the `ui-testing` skill and [docs/TESTING.md](../../docs/TESTING.md) for startup and run commands.

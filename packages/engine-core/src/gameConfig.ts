@@ -35,5 +35,5 @@ export const GAME_CONFIGS: Record<GameType, GameConfig> = {
 };
 
 export function isGameType(value: string): value is GameType {
-  return value in GAME_CONFIGS;
+  return Object.prototype.hasOwnProperty.call(GAME_CONFIGS, value);
 }

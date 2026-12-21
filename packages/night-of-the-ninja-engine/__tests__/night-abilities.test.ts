@@ -434,4 +434,64 @@ describe('Night of the Ninja — Night Phases & Card Abilities', () => {
     });
     expect(afterShinobi.players[1]!.isAlive).toBe(true);
   });
+
+  it('scrubs GRAVE_DIGGER_PICK options for non-actors and validates FORCE_TIMEOUT_STEP only for actionable players', () => {
+    const p1 = playerId('p1');
+    const p2 = playerId('p2');
+    const p3 = playerId('p3');
+    const p4 = playerId('p4');
+    const rng = new DeterministicRNG([0.2]);
+
+    // 1. GRAVE_DIGGER_PICK options must only be visible to actorId
+    const base = makeNightState(
+      { p1: ['trickster-2'], p2: ['spy-1'], p3: ['spy-2'], p4: ['spy-3'] },
+      { nightStep: 'TRICKSTER', discardIds: ['shinobi-1', 'react-mirror-monk'] }
+    );
+    const graveState = declareAll(base, { p1: ['trickster-2'] }, rng);
+    expect(graveState.currentResolution?.kind).toBe('GRAVE_DIGGER_PICK');
+
+    const actorView = NightOfTheNinjaEngine.getStateForPlayer!(graveState, p1);
+    const opponentView = NightOfTheNinjaEngine.getStateForPlayer!(graveState, p2);
+    const spectatorView = NightOfTheNinjaEngine.getStateForPlayer!(graveState, playerId('__spectator__'));
+
+    expect(actorView.currentResolution?.kind).toBe('GRAVE_DIGGER_PICK');
+    if (actorView.currentResolution?.kind === 'GRAVE_DIGGER_PICK') {
+      expect(actorView.currentResolution.options).toHaveLength(2);
+    }
+    if (opponentView.currentResolution?.kind === 'GRAVE_DIGGER_PICK') {
+      expect(opponentView.currentResolution.options).toHaveLength(0);
+    }
+    if (spectatorView.currentResolution?.kind === 'GRAVE_DIGGER_PICK') {
+      expect(spectatorView.currentResolution.options).toHaveLength(0);
+    }
+
+    // 2. FORCE_TIMEOUT_STEP is invalid for players who are not pending or not the active target
+    const draft = NightOfTheNinjaEngine.getInitialState([p1, p2, p3, p4], rng);
+    const afterP1Pick = mustReduce(
+      draft,
+      { type: 'DRAFT_PICK', playerId: p1, cardId: draft.players[0]!.hand[0]!.id },
+      rng
+    );
+    expect(NightOfTheNinjaEngine.isValidAction(afterP1Pick, { type: 'FORCE_TIMEOUT_STEP', playerId: p1 })).toBe(false);
+    expect(NightOfTheNinjaEngine.isValidAction(afterP1Pick, { type: 'FORCE_TIMEOUT_STEP', playerId: p2 })).toBe(true);
+
+    // Dead player in NIGHT_DECLARE cannot be timed out
+    const nightDead: NightOfTheNinjaState = {
+      ...base,
+      pendingPlayers: [p1, p3, p4],
+      players: base.players.map(p => (p.id === p2 ? { ...p, isAlive: false } : p))
+    };
+    expect(NightOfTheNinjaEngine.isValidAction(nightDead, { type: 'FORCE_TIMEOUT_STEP', playerId: p2 })).toBe(false);
+
+    // Non-target player in REACT_WINDOW cannot be timed out
+    const reactState: NightOfTheNinjaState = {
+      ...base,
+      phase: 'REACT_WINDOW',
+      pendingPlayers: [],
+      activePlayerId: p2,
+      pendingReact: { attackerId: p1, targetId: p2, attackCard: card('blind-assassin-1') }
+    };
+    expect(NightOfTheNinjaEngine.isValidAction(reactState, { type: 'FORCE_TIMEOUT_STEP', playerId: p3 })).toBe(false);
+    expect(NightOfTheNinjaEngine.isValidAction(reactState, { type: 'FORCE_TIMEOUT_STEP', playerId: p2 })).toBe(true);
+  });
 });

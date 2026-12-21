@@ -40,13 +40,18 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 
 | Command | Description |
 | --- | --- |
-| `npm test` | Run the full Vitest suite (46 files / 532 tests). |
+| `npm test` | Run the full Vitest suite (65 files / 794 tests: baseline 46/534 + QA 19/260, all passing) — see [docs/TESTING.md](docs/TESTING.md). |
 | `npm run test:cov` | Run tests with V8 coverage report. |
+| `node scripts/qa-mutation.mjs` | Run the curated mutation-testing harness (24 mutants across engines/server/AI; requires clean target files). |
+| `npx tsx scripts/qa-live-redis.mjs` | Spawn an ephemeral `redis-server` and verify live `RedisStore` persistence/SCAN and cross-manager Pub/Sub (requires `redis-server` on PATH). |
 | `npm run typecheck` | Type-check root, engines, `@packages/ai`, and `@packages/server` (`tsconfig.json`). |
 | `npm run lint` | Lint engines, `@packages/ai`, and `@packages/server` via `oxlint`. |
 | `npm run lint --workspace web-client` | Lint `web-client` via `oxlint`. |
 | `npm run build --workspace @packages/server` | Compile `@packages/server` to `dist/server.js`. |
 | `npm run build --workspace web-client` | Type-check (`tsc -b`) and build `web-client` production bundle. |
+| `node ui-tests/<suite>.e2e.mjs` | Run a Puppeteer Chrome E2E suite against running server `:3000` + Vite client `:5173` (`rooms-browser`, `ai-bots`, `night-of-the-ninja`). |
+
+See **[docs/TESTING.md](docs/TESTING.md)** for the complete QA guide: layers, QA file inventory, resolved defect register, coverage methodology, stress metrics, mutation harness, live Redis checks, and browser E2E instructions.
 
 ---
 
@@ -64,7 +69,9 @@ BoardGameServer/
 │   ├── server/                       # Fastify + WebSocket server, RoomManager, Redis, BotController
 │   └── web-client/                   # React 19 + Vite 8 + Tailwind 4 frontend
 ├── ui-tests/                   # Puppeteer Chrome E2E test scripts
+├── scripts/                    # QA tooling: qa-mutation.mjs, qa-live-redis.mjs
 ├── docs/ARCHITECTURE.md        # System architecture deep-dive
+├── docs/TESTING.md             # Testing & QA guide (layers, defects, metrics, tools)
 ├── .github/workflows/          # CI (ci.yml) & VPS deploy (deploy.yml)
 ├── docker-compose.yml          # Redis + server + nginx client stack
 └── vitest.config.mts           # Root Vitest workspace config
@@ -125,8 +132,9 @@ On push to `main`, `deploy.yml` syncs `/opt/board-game-server` to `origin/main`,
 ## 🧭 Engineering Docs
 
 - **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** — Engine contracts, server internals, persistence/PubSub, client pipeline, and deployment.
+- **[docs/TESTING.md](./docs/TESTING.md)** — Full testing/QA guide: suite inventory, commands, known defects, coverage methodology, stress benchmarks, mutation harness, live Redis checks, and browser E2E.
 - **[FIXES.md](./FIXES.md)** — Bug log, security audit resolutions, and implementation notes.
-- **[COVERAGE.md](./COVERAGE.md)** — Current Vitest coverage matrix.
+- **[COVERAGE.md](./COVERAGE.md)** — Current Vitest coverage matrix, QA suite counts, and known exceptions.
 - **[PROJECT_TRACKER.md](./PROJECT_TRACKER.md)** — Phase-by-phase roadmap and completion status.
 
 ## 📄 License

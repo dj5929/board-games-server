@@ -1,6 +1,6 @@
 # 📐 Architecture Deep-Dive
 
-> **Audience:** Developers working on this repository. Companion docs: [README.md](../README.md) · [FIXES.md](../FIXES.md) · [COVERAGE.md](../COVERAGE.md) · [PROJECT_TRACKER.md](../PROJECT_TRACKER.md).
+> **Audience:** Developers working on this repository. Companion docs: [README.md](../README.md) · [TESTING.md](./TESTING.md) · [FIXES.md](../FIXES.md) · [COVERAGE.md](../COVERAGE.md) · [PROJECT_TRACKER.md](../PROJECT_TRACKER.md).
 
 ---
 
@@ -50,6 +50,8 @@ packages/
 ├── server/                       # Fastify + WS server, Room, RoomManager, RedisStore, PubSubManager, BotController
 └── web-client/                   # React 19 + Vite 8 + Tailwind 4 frontend
 ui-tests/                   # Puppeteer Chrome E2E browser scripts
+scripts/                    # QA tooling: qa-mutation.mjs, qa-live-redis.mjs
+docs/TESTING.md             # Testing & QA guide (layers, inventory, defects, metrics, tools)
 .github/workflows/          # ci.yml (CI checks) & deploy.yml (VPS deploy)
 docker-compose.yml          # redis + server + nginx client
 vitest.config.mts           # Root Vitest workspace config
@@ -137,4 +139,5 @@ vitest.config.mts           # Root Vitest workspace config
 ## 8. Containerization, Testing & CI
 
 - **Docker (`docker-compose.yml`):** Orchestrates `redis:7-alpine` (AOF + healthcheck), `server` (`packages/server/Dockerfile` building `@packages/*` incl. `@packages/ai` and `@packages/night-of-the-ninja-engine`, running `tsx dist/server.js`), and `client` (`packages/web-client/Dockerfile` + `nginx.conf` SPA fallback).
-- **Testing & CI:** Vitest workspace (`vitest.config.mts`) runs **46 test files / 532 tests**. `.github/workflows/ci.yml` enforces `npm run typecheck`, root + client `oxlint`, `npm test`, and server/client production builds; `.github/workflows/deploy.yml` deploys `main` to the VPS via Docker Compose.
+- **Testing & CI:** Vitest workspace (`vitest.config.mts`) runs **46 baseline files / 534 tests** plus the **19-file / 260-test QA layer** (`qa-*.test.ts`/`qa-*.test.tsx`), for **65 files / 794 tests** total (all 794 passing, including the 26 `BUG-001`..`BUG-010` regression tests in 6 `qa-known-defects.test.ts` files). QA includes deterministic engine invariants and hidden-information projection matrices, HTTP/WS integration, Zod schema matrices, Redis/PubSub unit coverage, stress/fault-injection tests, RTL component tests, and 3 Puppeteer E2E suites. Tooling: `scripts/qa-mutation.mjs` (24 curated mutants, 24/24 killed) and `scripts/qa-live-redis.mjs` (ephemeral real Redis persistence/SCAN/PubSub smoke). See [TESTING.md](./TESTING.md) and [COVERAGE.md](../COVERAGE.md).
+- **CI / Deployment:** `.github/workflows/ci.yml` enforces `npm run typecheck`, root + client `oxlint`, `npm test`, and server/client production builds. The full defect register, reproduction locations, stress metrics, and tooling usage are documented in [TESTING.md](./TESTING.md). `.github/workflows/deploy.yml` deploys `main` to the VPS via Docker Compose.

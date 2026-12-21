@@ -597,6 +597,7 @@ function resolveCardActionValid(state: Readonly<NightOfTheNinjaState>, action: E
 
   const sub = state.currentResolution;
   const payload = action.payload;
+  if (!payload || typeof payload !== 'object') return false;
   if (sub.kind !== payload.subType) return false;
 
   switch (sub.kind) {
@@ -812,8 +813,12 @@ export const NightOfTheNinjaEngine: IGameEngine<
       }
       case 'NEXT_ROUND':
         return currentState.phase === 'ROUND_SUMMARY' && currentState.pendingPlayers.includes(action.playerId);
-      case 'FORCE_TIMEOUT_STEP':
-        return buildTimeoutAction(currentState, action.playerId) !== null;
+      case 'FORCE_TIMEOUT_STEP': {
+        const fallback = buildTimeoutAction(currentState, action.playerId);
+        return fallback !== null && this.isValidAction(currentState, fallback);
+      }
+      default:
+        return false;
     }
   },
 
@@ -1519,6 +1524,12 @@ export const NightOfTheNinjaEngine: IGameEngine<
       ? { [viewerId]: viewerPendingDecl }
       : {};
 
+    const scrubbedResolution =
+      currentState.currentResolution?.kind === 'GRAVE_DIGGER_PICK' &&
+      currentState.currentResolution.actorId !== viewerId
+        ? { ...currentState.currentResolution, options: [] }
+        : currentState.currentResolution;
+
     return {
       ...currentState,
       players: scrubbedPlayers,
@@ -1526,6 +1537,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
       pendingNightDeclarations: scrubbedDecls,
       discardPile: [],
       honorTokenPool: [],
+      currentResolution: scrubbedResolution,
       privateKnowledge: scrubbedKnowledge
     };
   }

@@ -967,7 +967,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
     }
     if (action.type === 'BUY_HOUSE' || action.type === 'SELL_HOUSE') {
       const space = BOARD_SPACES_MAP.get(action.propertyId);
-      if (!space || !space!.colorGroup || currentState.ownership[action.propertyId] !== currentPlayer.id) return false;
+      if (!space || space.type !== 'PROPERTY' || !space.colorGroup || !space.housePrice || currentState.ownership[action.propertyId] !== currentPlayer.id) return false;
       const groupSpaces = BOARD_SPACES.filter(s => s.colorGroup === space!.colorGroup);
       const ownsAll = groupSpaces.every(s => currentState.ownership[s.id] === currentPlayer.id);
       if (!ownsAll) return false;

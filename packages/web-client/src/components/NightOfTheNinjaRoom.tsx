@@ -142,6 +142,7 @@ export function NightOfTheNinjaRoom({
   const isSpectator = Boolean(spectatorId);
   const wsRef = useRef<WebSocket | null>(null);
   const botSeatsRef = useRef<string[]>([]);
+  const stepKeyRef = useRef<string>('');
 
   const reversedEventLog = useMemo(() => [...eventLog].reverse(), [eventLog]);
   const humanLocalIds = useMemo(
@@ -195,14 +196,19 @@ export function NightOfTheNinjaRoom({
         if (typeof data.viewerPlayerId === 'string') {
           setServerViewerId(data.viewerPlayerId);
         }
+        const nextState = data.state as NightOfTheNinjaState;
         const nextHumans = localPlayerIds.filter(id => !nextBots.includes(id));
         if (!isSpectator && nextHumans.length > 1) {
-          const nextNeeded = getNeededHotSeatPlayer(data.state as NightOfTheNinjaState, nextHumans);
+          const nextNeeded = getNeededHotSeatPlayer(nextState, nextHumans);
           setRevealedSeat(prev => (prev && prev === nextNeeded ? prev : null));
         }
-        setState(data.state);
-        setSelectedDraftCard(null);
-        setSelectedDeclareIds([]);
+        const nextStepKey = `${nextState.roundNumber}:${nextState.phase}:${nextState.nightStep}:${typeof data.viewerPlayerId === 'string' ? data.viewerPlayerId : ''}`;
+        if (stepKeyRef.current !== nextStepKey) {
+          stepKeyRef.current = nextStepKey;
+          setSelectedDraftCard(null);
+          setSelectedDeclareIds([]);
+        }
+        setState(nextState);
       } else if (data.type === 'ACTION_REJECTED') {
         addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
       } else if (data.type === 'ERROR') {
@@ -353,11 +359,13 @@ export function NightOfTheNinjaRoom({
   const handleConfirmDraft = () => {
     if (!myPlayerId || !selectedDraftCard) return;
     dispatch({ type: 'DRAFT_PICK', playerId: myPlayerId, cardId: selectedDraftCard });
+    setSelectedDraftCard(null);
   };
 
   const handleDeclareCards = (cardIds: readonly CardId[]) => {
     if (!myPlayerId) return;
     dispatch({ type: 'DECLARE_NIGHT_CARDS', playerId: myPlayerId, cardIds });
+    setSelectedDeclareIds([]);
   };
 
   const handleResolveAction = (payload: ResolveCardPayload) => {

@@ -46,6 +46,15 @@ Concise log of resolved bugs, security/integrity audit findings, and infrastruct
 - **Issue:** `ScotlandYardEngine` did not end the game when turn wrapped to a trapped Mr. X with 0 legal moves; `CatanEngine` `PLAY_YEAR_OF_PLENTY`/`PLAY_MONOPOLY`/`PLAY_ROAD_BUILDING` lacked direct `MAIN_TURN` guards in `reduce`; `RESTART_GAME` accepted non-member `playerId`s.
 - **Fix:** Added `_mrXHasValidMove` trapped check on turn wrap to Mr. X (`GAME_OVER` → `DETECTIVE`), added `MAIN_TURN` guards in Catan dev-card reducers, added `FINISHED` guard in `MonopolyEngine.reduce`, and validated `playerId` membership on `RESTART_GAME`.
 
+### 29. QA Defect Register Resolution (`BUG-001`–`BUG-010`)
+- **BUG-001 (`packages/engine-core/src/gameConfig.ts`, `packages/server/src/server.ts`):** Replaced `value in GAME_CONFIGS` with `Object.prototype.hasOwnProperty.call(GAME_CONFIGS, value)` and guarded `ENGINES` lookup via own-property check so prototype keys return `false` / `400 Unknown game type`.
+- **BUG-002 (`packages/monopoly-engine/src/MonopolyEngine.ts`):** Added `space.type !== 'PROPERTY'` and `!space.housePrice` guards in `isValidAction` for `BUY_HOUSE`/`SELL_HOUSE`.
+- **BUG-003 & BUG-005 (`packages/night-of-the-ninja-engine/src/NightOfTheNinjaEngine.ts`):** Added `default: return false;` in `isValidAction` and null/object validation on `action.payload` in `resolveCardActionValid`.
+- **BUG-004 (`packages/catan-engine/src/CatanEngine.ts`):** Added `getOwn` helper for board/graph vertex and edge lookups so prototype-key IDs return `{ success: false }` instead of throwing.
+- **BUG-006 & BUG-010 (`packages/server/src/Room.ts`, `packages/server/src/server.ts`):** Added connection identity checking (`removeConnection(playerId, connection)` + superseded close counter) so stale socket closes do not evict replacement sockets, and wrapped all room socket sends in `Room.safeSend()` so failing sends do not abort broadcasts or escape `dispatch()`.
+- **BUG-007 & BUG-008 (`packages/server/src/server.ts`):** Rejected invalid `GET /rooms?gameType=` filters with `400 Unknown game type`, and registered HTTP routes inside an encapsulated `fastify.register(...)` plugin after `@fastify/rate-limit` so the 100 req/min limit is applied across all routes (splitting `packages/server/test/server.test.ts` across two app instances to stay under 100 req/min per app).
+- **BUG-009 (`packages/ai/src/CatanBot.ts`):** Added `BUILD_ROAD`, `PLAY_ROAD_BUILDING`, `PLAY_YEAR_OF_PLENTY`, `PLAY_MONOPOLY`, port-aware `bankTrade`, and abundance-sorted discards so bots expand and finish all-bot Catan games cleanly.
+
 ---
 
 ## 🟢 Prior Completed Fixes & Security Audit Resolutions (Phases 25–41)
