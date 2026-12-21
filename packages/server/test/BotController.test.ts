@@ -305,4 +305,89 @@ describe('BotController', () => {
 
     manager.stopCleanup();
   });
+
+  it('does not advance Night of the Ninja ROUND_SUMMARY while human seats are still pending, then advances once humans confirm', () => {
+    const manager = new RoomManager();
+    const ninjaRoom = new Room('ninja-summary-human', 'night-of-the-ninja', NightOfTheNinjaEngine as any, makeRng(), ['p1', 'p2', 'p3', 'p4'], undefined, {
+      botSeats: ['p2', 'p3', 'p4']
+    });
+    const baseState = ninjaRoom.getState() as any;
+    ninjaRoom.loadState({
+      state: {
+        ...baseState,
+        phase: 'ROUND_SUMMARY',
+        pendingPlayers: ['p1', 'p2', 'p3', 'p4'],
+        activePlayerId: null,
+        lastRoundSummary: {
+          roundNumber: 1,
+          winningHouse: 'LOTUS',
+          roninSurvived: false,
+          rewardedPlayerIds: ['p1', 'p3'],
+          totalTie: false
+        }
+      },
+      botSeats: ['p2', 'p3', 'p4'],
+      sessionTokens: [],
+      lastActivity: Date.now()
+    });
+    manager.createRoom(ninjaRoom);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot() as any);
+
+    const dispatchSpy = vi.spyOn(ninjaRoom, 'dispatch');
+    controller.tick();
+    expect(dispatchSpy).not.toHaveBeenCalled();
+    expect((ninjaRoom.getState() as any).phase).toBe('ROUND_SUMMARY');
+    expect((ninjaRoom.getState() as any).pendingPlayers).toEqual(['p1', 'p2', 'p3', 'p4']);
+
+    // Human p1 clicks Start Next Round -> still ROUND_SUMMARY until bots confirm on next tick
+    ninjaRoom.dispatch({ type: 'NEXT_ROUND', playerId: 'p1' } as any);
+    expect((ninjaRoom.getState() as any).phase).toBe('ROUND_SUMMARY');
+    expect((ninjaRoom.getState() as any).pendingPlayers).toEqual(['p2', 'p3', 'p4']);
+
+    controller.tick();
+    const after = ninjaRoom.getState() as any;
+    expect(after.roundNumber).toBe(2);
+    expect(after.phase).toBe('DRAFT_PASS_1');
+
+    manager.stopCleanup();
+  });
+
+  it('advances Night of the Ninja ROUND_SUMMARY immediately in all-bot rooms', () => {
+    const manager = new RoomManager();
+    const ninjaRoom = new Room('ninja-summary-bots', 'night-of-the-ninja', NightOfTheNinjaEngine as any, makeRng(), ['p1', 'p2', 'p3', 'p4'], undefined, {
+      botSeats: ['p1', 'p2', 'p3', 'p4']
+    });
+    const baseState = ninjaRoom.getState() as any;
+    ninjaRoom.loadState({
+      state: {
+        ...baseState,
+        phase: 'ROUND_SUMMARY',
+        pendingPlayers: ['p1', 'p2', 'p3', 'p4'],
+        activePlayerId: null,
+        lastRoundSummary: {
+          roundNumber: 1,
+          winningHouse: 'CRANE',
+          roninSurvived: false,
+          rewardedPlayerIds: ['p2', 'p4'],
+          totalTie: false
+        }
+      },
+      botSeats: ['p1', 'p2', 'p3', 'p4'],
+      sessionTokens: [],
+      lastActivity: Date.now()
+    });
+    manager.createRoom(ninjaRoom);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot() as any);
+
+    controller.tick();
+    const after = ninjaRoom.getState() as any;
+    expect(after.roundNumber).toBe(2);
+    expect(after.phase).toBe('DRAFT_PASS_1');
+
+    manager.stopCleanup();
+  });
 });

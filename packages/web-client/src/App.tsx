@@ -6,6 +6,7 @@ const Lobby = lazy(() => import('./components/Lobby').then(m => ({ default: m.Lo
 const GameRoom = lazy(() => import('./components/GameRoom').then(m => ({ default: m.GameRoom })));
 const CatanRoom = lazy(() => import('./components/CatanRoom').then(m => ({ default: m.CatanRoom })));
 const ScotlandYardRoom = lazy(() => import('./components/ScotlandYardRoom').then(m => ({ default: m.ScotlandYardRoom })));
+const NightOfTheNinjaRoom = lazy(() => import('./components/NightOfTheNinjaRoom').then(m => ({ default: m.NightOfTheNinjaRoom })));
 
 interface GameConfig {
   roomId: string;
@@ -53,15 +54,7 @@ function App() {
               <CatanRoom {...roomProps} /> :
             gameConfig.gameType === 'scotland-yard' ?
               <ScotlandYardRoom {...roomProps} /> :
-              <div className="flex flex-col items-center gap-4 p-8 text-gray-300">
-                <p>Night of the Ninja UI is coming in Phase 4.</p>
-                <button
-                  onClick={roomProps.onLeave}
-                  className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-white"
-                >
-                  Back to Lobby
-                </button>
-              </div>
+              <NightOfTheNinjaRoom {...roomProps} />
           )}
         </Suspense>
       </main>

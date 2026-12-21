@@ -326,4 +326,112 @@ describe('Night of the Ninja — Night Phases & Card Abilities', () => {
     expect(state.nightStep).toBe('BLIND_ASSASSIN');
     expect(state.pendingPlayers).not.toContain(p2 as PlayerId);
   });
+
+  it('auto-resolves FORCE_TIMEOUT_STEP safely across every NIGHT_RESOLVE sub-step and REACT_WINDOW', () => {
+    const p1 = playerId('p1');
+    const p2 = playerId('p2');
+    const rng = new DeterministicRNG([0.2]);
+    const base = makeNightState(
+      {
+        p1: ['spy-1', 'mystic-1'],
+        p2: ['spy-2'],
+        p3: ['spy-3'],
+        p4: ['spy-4']
+      },
+      {
+        nightStep: 'TRICKSTER',
+        honorTokens: { p1: [2], p2: [3, 4], p3: [2] },
+        discardIds: ['react-mirror-monk', 'spy-5']
+      }
+    );
+
+    const resolveTimeout = (currentResolution: NightOfTheNinjaState['currentResolution'], customPlayers = base.players) => {
+      const s: NightOfTheNinjaState = {
+        ...base,
+        phase: 'NIGHT_RESOLVE',
+        pendingPlayers: [],
+        activePlayerId: p1,
+        players: customPlayers,
+        currentResolution
+      };
+      const res = NightOfTheNinjaEngine.reduce(s, { type: 'FORCE_TIMEOUT_STEP', playerId: p1 }, rng);
+      expect(res.success).toBe(true);
+      if (!res.success) throw new Error(res.error);
+      expect(res.data.events.some(e => e.type === 'TURN_TIMED_OUT' && e.playerId === p1)).toBe(true);
+      return res.data.nextState;
+    };
+
+    // 1. SELECT_TARGET (Spy peeks p2; Blind Assassin targets p2 into REACT_WINDOW; Judge kills p2)
+    const afterSpy = resolveTimeout({ kind: 'SELECT_TARGET', card: card('spy-1'), actorId: p1 });
+    expect(afterSpy.privateKnowledge[p1]!.knownHouses[p2]).toBeDefined();
+
+    const afterAssassin = resolveTimeout({ kind: 'SELECT_TARGET', card: card('blind-assassin-1'), actorId: p1 });
+    expect(afterAssassin.phase).toBe('REACT_WINDOW');
+    expect(afterAssassin.activePlayerId).toBe(p2);
+    const afterReactTimeout = mustReduce(afterAssassin, { type: 'FORCE_TIMEOUT_STEP', playerId: p2 }, rng);
+    expect(afterReactTimeout.players[1]!.isAlive).toBe(false);
+
+    // 2. MYSTIC_PICK (non-empty hand & empty hand)
+    const afterMystic = resolveTimeout({ kind: 'MYSTIC_PICK', card: card('mystic-1'), actorId: p1 });
+    expect(afterMystic.privateKnowledge[p1]!.knownNinjaCards[p2]).toHaveLength(1);
+    const emptyHands = base.players.map(p => (p.id === p2 ? { ...p, hand: [], handCount: 0 } : p));
+    const afterMysticEmpty = resolveTimeout({ kind: 'MYSTIC_PICK', card: card('mystic-1'), actorId: p1 }, emptyHands);
+    expect(afterMysticEmpty.privateKnowledge[p1]!.knownHouses[p2]).toBeDefined();
+
+    // 3. SHAPESHIFTER_PICK -> SHAPESHIFTER_DECIDE (no swap on timeout)
+    const afterShapePick = resolveTimeout({ kind: 'SHAPESHIFTER_PICK', card: card('trickster-1'), actorId: p1 });
+    expect(afterShapePick.currentResolution?.kind).toBe('SHAPESHIFTER_DECIDE');
+    const afterShapeDecide = resolveTimeout({
+      kind: 'SHAPESHIFTER_DECIDE',
+      card: card('trickster-1'),
+      actorId: p1,
+      targetAId: p1,
+      targetBId: p2
+    });
+    expect(afterShapeDecide.players[0]!.knowsOwnHouse).toBe(true);
+
+    // 4. GRAVE_DIGGER_PICK (even with REACT card at index 0, keeps in hand instead of invalid playImmediately)
+    const afterGrave = resolveTimeout({
+      kind: 'GRAVE_DIGGER_PICK',
+      card: card('trickster-2'),
+      actorId: p1,
+      options: [card('react-mirror-monk'), card('spy-5')]
+    });
+    expect(afterGrave.players[0]!.hand.some(c => c.id === 'react-mirror-monk')).toBe(true);
+
+    // 5. TROUBLEMAKER_DECIDE (does not reveal on timeout)
+    const afterTrouble = resolveTimeout({
+      kind: 'TROUBLEMAKER_DECIDE',
+      card: card('trickster-3'),
+      actorId: p1,
+      targetId: p2
+    });
+    expect(afterTrouble.players[1]!.houseRevealed).toBe(false);
+
+    // 6. SPIRIT_MERCHANT_PICK (peeks House safely) & SPIRIT_MERCHANT_DECIDE (no swap)
+    const afterSmPick = resolveTimeout({ kind: 'SPIRIT_MERCHANT_PICK', card: card('trickster-4'), actorId: p1 });
+    expect(afterSmPick.privateKnowledge[p1]!.knownHouses[p2]).toBeDefined();
+    const afterSmDecide = resolveTimeout({
+      kind: 'SPIRIT_MERCHANT_DECIDE',
+      card: card('trickster-4'),
+      actorId: p1,
+      targetId: p2,
+      targetTokenIndex: 0
+    });
+    expect(afterSmDecide.players[0]!.honorTokens).toEqual([2]);
+
+    // 7. THIEF_STEAL (steals tokenIndex 0 from p2 who has more tokens)
+    const afterThief = resolveTimeout({ kind: 'THIEF_STEAL', card: card('trickster-5'), actorId: p1 });
+    expect(afterThief.players[0]!.honorTokens).toEqual([2, 3]);
+    expect(afterThief.players[1]!.honorTokens).toEqual([4]);
+
+    // 8. SHINOBI_DECIDE (spares on timeout)
+    const afterShinobi = resolveTimeout({
+      kind: 'SHINOBI_DECIDE',
+      card: card('shinobi-1'),
+      actorId: p1,
+      targetId: p2
+    });
+    expect(afterShinobi.players[1]!.isAlive).toBe(true);
+  });
 });

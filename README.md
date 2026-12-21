@@ -10,6 +10,7 @@ A modular, real-time, multiplayer board game platform built as a **TypeScript mo
 - 🎩 **Monopoly (2–8 players)** — property deeds, color-group monopolies, even-build houses/hotels, mortgaging, trading, jail, Chance/Community Chest, debt resolution, and bankruptcy.
 - 🐑 **Catan (3–4 players)** — two-round initial placement, hex-grid resource production, maritime/port & player trading, robber/discard on 7, development cards, Longest Road & Largest Army awards, and 10 VP win condition.
 - 🕵️ **Scotland Yard (3–6 players)** — London 199-node transit graph, hidden movement on reveal turns `[3, 8, 13, 18, 24]`, shared hot-seat board visibility, double/secret moves, ticket flow, and detective/Mr. X win conditions.
+- 🥷 **Night of the Ninja (4–11 players)** — secret Lotus/Crane/Ronin Houses, 2-pass Ninja card drafting, 5-step Night resolution (`Spy → Mystic → Trickster → Blind Assassin → Shinobi`), `Mirror Monk` / `Martyr` reactions, `Mastermind` reveal override, and 10-point Honor token scoring.
 
 ---
 
@@ -17,7 +18,7 @@ A modular, real-time, multiplayer board game platform built as a **TypeScript mo
 
 - **Pure, deterministic game engines** — immutable state machines (`reduce(state, action, rng)`) with zero side effects and injected RNG.
 - **Real-time multiplayer & hot-seat** — WebSocket rooms with UUID IDs and per-seat session tokens (`POST /rooms`, `/join`), supporting both **online** play (strict seat-token binding) and **local hot-seat** (owner session drives all seats on a shared screen).
-- **Computer AI players (`@packages/ai`)** — pluggable strategies (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`) driven by `BotController`; bots fill tail seats in the Lobby while keeping seat 1 human.
+- **Computer AI players (`@packages/ai`)** — pluggable strategies (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`) driven by `BotController`; bots fill tail seats in the Lobby while keeping seat 1 human.
 - **Public room browser & invites** — live Lobby directory (`GET /rooms?gameType=`), opt-in `isPublic` flag, 6-character unambiguous room codes, and deep links (`?join=CODE` / `?watch=CODE`).
 - **In-room chat & spectator mode** — read-only spectators (`POST /rooms/:id/spectate`) with hidden-info projections and live watcher counts, plus real-time player/spectator chat with quick-emoji chips and a 50-message late-joiner history replay.
 - **Turn timers & rematch** — optional `TURN_TIME_LIMIT_MS` AFK auto-forfeit (`FORCE_END_TURN` / `SKIP_TURN`) with live `TurnTimer` bars, and in-place "Play Again" rematches (`RESTART_GAME` / `GAME_RESTARTED`).
@@ -39,7 +40,7 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 
 | Command | Description |
 | --- | --- |
-| `npm test` | Run the full Vitest suite (40 files / 460 tests). |
+| `npm test` | Run the full Vitest suite (46 files / 532 tests). |
 | `npm run test:cov` | Run tests with V8 coverage report. |
 | `npm run typecheck` | Type-check root, engines, `@packages/ai`, and `@packages/server` (`tsconfig.json`). |
 | `npm run lint` | Lint engines, `@packages/ai`, and `@packages/server` via `oxlint`. |
@@ -54,13 +55,14 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 ```text
 BoardGameServer/
 ├── packages/
-│   ├── engine-core/            # Shared IGameEngine/IGameState contracts, RNG & GAME_CONFIGS
-│   ├── monopoly-engine/        # Monopoly pure rules engine
-│   ├── catan-engine/           # Catan pure rules engine
-│   ├── scotland-yard-engine/   # Scotland Yard pure rules engine & 199-node graph
-│   ├── ai/                     # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot)
-│   ├── server/                 # Fastify + WebSocket server, RoomManager, Redis, BotController
-│   └── web-client/             # React 19 + Vite 8 + Tailwind 4 frontend
+│   ├── engine-core/                  # Shared IGameEngine/IGameState contracts, RNG & GAME_CONFIGS
+│   ├── monopoly-engine/              # Monopoly pure rules engine
+│   ├── catan-engine/                 # Catan pure rules engine
+│   ├── scotland-yard-engine/         # Scotland Yard pure rules engine & 199-node graph
+│   ├── night-of-the-ninja-engine/    # Night of the Ninja pure rules engine & 33-card deck
+│   ├── ai/                           # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot, NightOfTheNinjaBot)
+│   ├── server/                       # Fastify + WebSocket server, RoomManager, Redis, BotController
+│   └── web-client/                   # React 19 + Vite 8 + Tailwind 4 frontend
 ├── ui-tests/                   # Puppeteer Chrome E2E test scripts
 ├── docs/ARCHITECTURE.md        # System architecture deep-dive
 ├── .github/workflows/          # CI (ci.yml) & VPS deploy (deploy.yml)

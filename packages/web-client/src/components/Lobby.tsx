@@ -205,29 +205,41 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
         </p>
 
         <label className="text-sm font-semibold text-gray-400 uppercase tracking-wider mt-2">Game</label>
-        <div className="flex gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
             onClick={() => selectGameType('monopoly')}
             aria-label="Select Monopoly"
-            className={`flex-1 py-2 rounded-lg font-medium transition-colors ${gameType === 'monopoly' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
+            className={`py-2 px-2 rounded-lg font-medium text-sm transition-colors ${gameType === 'monopoly' ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
           >
             Monopoly
           </button>
           <button
             onClick={() => selectGameType('catan')}
             aria-label="Select Catan"
-            className={`flex-1 py-2 rounded-lg font-medium transition-colors ${gameType === 'catan' ? 'bg-orange-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
+            className={`py-2 px-2 rounded-lg font-medium text-sm transition-colors ${gameType === 'catan' ? 'bg-orange-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
           >
             Catan
           </button>
           <button
             onClick={() => selectGameType('scotland-yard')}
             aria-label="Select Scotland Yard"
-            className={`flex-1 py-2 rounded-lg font-medium transition-colors ${gameType === 'scotland-yard' ? 'bg-green-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
+            className={`py-2 px-2 rounded-lg font-medium text-sm transition-colors ${gameType === 'scotland-yard' ? 'bg-green-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
           >
             Scotland Yard
           </button>
+          <button
+            onClick={() => selectGameType('night-of-the-ninja')}
+            aria-label="Select Night of the Ninja"
+            className={`py-2 px-2 rounded-lg font-medium text-sm transition-colors ${gameType === 'night-of-the-ninja' ? 'bg-red-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
+          >
+            Night of the Ninja
+          </button>
         </div>
+        {gameType === 'night-of-the-ninja' && mode === 'local' && botCount < playerCount - 1 && (
+          <p className="text-xs text-amber-400/90">
+            Hot Seat uses a pass-the-device privacy screen between human turns, or fill remaining seats with Computer bots.
+          </p>
+        )}
 
         <label className="text-sm font-semibold text-gray-400 uppercase tracking-wider mt-2">Players</label>
         <select
@@ -291,7 +303,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
           <span className="text-xs text-gray-500">{rooms.length} live</span>
         </div>
         <div className="flex gap-1.5 flex-wrap" aria-label="Filter public rooms by game">
-          {(['all', 'monopoly', 'catan', 'scotland-yard'] as const).map((type) => {
+          {(['all', 'monopoly', 'catan', 'scotland-yard', 'night-of-the-ninja'] as const).map((type) => {
             const active = roomFilter === type;
             return (
               <button

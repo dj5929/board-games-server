@@ -864,4 +864,37 @@ describe('Night of the Ninja WebSocket integration', () => {
 
     roomManager.removeRoom(room.roomId);
   });
+
+  it('allows hot-seat owner to switch viewer projection via HOTSEAT_VIEWER and blocks online non-hotseat switching', async () => {
+    const hotRoom = await createRoom({ gameType: 'night-of-the-ninja', playerCount: 4, hotSeat: true, bots: ['p4'] });
+    const owner = openSocket(`${baseWsUrl}/rooms/${hotRoom.roomId}/ws?playerId=${hotRoom.playerId}&token=${hotRoom.sessionToken}`);
+    await waitForOpen(owner.ws);
+    await waitUntil(() => owner.messages.length >= 1);
+
+    owner.ws.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'p2' }));
+    await waitUntil(() => owner.messages.length >= 2);
+    const p2Msg = JSON.parse(owner.messages[1]!);
+    expect(p2Msg.type).toBe('STATE_UPDATE');
+    expect(p2Msg.viewerPlayerId).toBe('p2');
+    expect(p2Msg.state.players[0].hand).toHaveLength(0);
+    expect(p2Msg.state.players[1].hand).toHaveLength(3);
+
+    // Bot seat view must be rejected with ERROR
+    owner.ws.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'p4' }));
+    await waitUntil(() => owner.messages.length >= 3);
+    expect(JSON.parse(owner.messages[2]!).type).toBe('ERROR');
+
+    // Online room must reject HOTSEAT_VIEWER
+    const onlineRoom = await createRoom({ gameType: 'night-of-the-ninja', playerCount: 4, hotSeat: false });
+    const onlineSocket = openSocket(`${baseWsUrl}/rooms/${onlineRoom.roomId}/ws?playerId=${onlineRoom.playerId}&token=${onlineRoom.sessionToken}`);
+    await waitForOpen(onlineSocket.ws);
+    await waitUntil(() => onlineSocket.messages.length >= 1);
+
+    onlineSocket.ws.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'p2' }));
+    await waitUntil(() => onlineSocket.messages.length >= 2);
+    expect(JSON.parse(onlineSocket.messages[1]!).type).toBe('ERROR');
+
+    roomManager.removeRoom(hotRoom.roomId);
+    roomManager.removeRoom(onlineRoom.roomId);
+  });
 });

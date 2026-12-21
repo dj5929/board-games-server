@@ -811,7 +811,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
         return action.playerId === currentState.pendingReact.targetId;
       }
       case 'NEXT_ROUND':
-        return currentState.phase === 'ROUND_SUMMARY' && currentState.players.some(p => p.id === action.playerId);
+        return currentState.phase === 'ROUND_SUMMARY' && currentState.pendingPlayers.includes(action.playerId);
       case 'FORCE_TIMEOUT_STEP':
         return buildTimeoutAction(currentState, action.playerId) !== null;
     }
@@ -1452,6 +1452,11 @@ export const NightOfTheNinjaEngine: IGameEngine<
       }
 
       case 'NEXT_ROUND': {
+        const nextPending = currentState.pendingPlayers.filter(id => id !== action.playerId);
+        if (nextPending.length > 0) {
+          return ok({ ...currentState, pendingPlayers: nextPending }, events);
+        }
+
         const playerIds = currentState.players.map(p => p.id);
         const existingTokens: Record<string, readonly (HonorTokenValue | null)[]> = {};
         for (const p of currentState.players) {

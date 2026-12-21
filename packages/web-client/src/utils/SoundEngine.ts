@@ -276,6 +276,27 @@ class SoundEngineImpl {
     osc.connect(gainNode);
     gainNode.connect(ctx.destination);
   }
+
+  public playNinjaStrike() {
+    if (!this.isEnabled) return;
+    const ctx = this.getContext();
+    const t = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gainNode = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(950, t);
+    osc.frequency.exponentialRampToValueAtTime(180, t + 0.22);
+
+    gainNode.gain.setValueAtTime(0, t);
+    gainNode.gain.linearRampToValueAtTime(0.25, t + 0.02);
+    gainNode.gain.exponentialRampToValueAtTime(0.01, t + 0.25);
+
+    osc.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.26);
+  }
 }
 
 export const SoundEngine = new SoundEngineImpl();

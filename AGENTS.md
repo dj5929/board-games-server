@@ -1,16 +1,19 @@
 # Universal Multiplayer Board Game Platform (Agent Rules)
 
-**Current State:** Phases 1–41 complete + Post-Scan Hardening (Phase 42). Suite green (**40 files / 480 tests**), root `typecheck`, root + client `oxlint` (0 errors, 0 warnings), and server/client production builds all pass.
+**Current State:** Phases 1–42 complete + Night of the Ninja (Phases 1–5). Suite green (**46 files / 532 tests**), root `typecheck`, root + client `oxlint` (0 errors, 0 warnings), and server/client production builds all pass.
 
-- **Games & Engines:** Monopoly (2–8), Catan (3–4, two-round initial placement), Scotland Yard (3–6, hidden movement + `getStateForPlayer` + trapped Mr. X win check). All three support `RESTART_GAME` / `GAME_RESTARTED` rematches and AFK timeout actions (`FORCE_END_TURN` / `SKIP_TURN`).
-- **AI & Server:** `@packages/ai` (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`) driven by `BotController`; Fastify 5 + WS + Zod 4 per-game schemas + Redis persistence/PubSub (`redisReplacer`/`redisReviver` preserving `Infinity`) + token-bucket WS throttling + hot-seat owner dispatch + spectator mode + public room directory (`GET /rooms`) + in-room chat with `CHAT_HISTORY` (`MAX_CHAT_HISTORY=50`) + 6-char invite codes (`RoomManager.resolveRoom`).
-- **Web Client:** React 19 + Vite 8 + Tailwind 4 with lazy-loaded rooms, `RoomChat` (with quick-emoji chips), `RoomInvite` + `?join=`/`?watch=` deep links, `TurnTimer`, `useToasts`, and "Play Again" rematch overlays.
+- **Games & Engines:** Monopoly (2–8), Catan (3–4, two-round initial placement), Scotland Yard (3–6, hidden movement + `getStateForPlayer` + trapped Mr. X win check), Night of the Ninja (4–11, 2-pass draft, 5-step night abilities, reactions, House reveal/Honor scoring, `getStateForPlayer` hidden info). All four support `RESTART_GAME` / `GAME_RESTARTED` rematches and AFK timeout actions (`FORCE_END_TURN` / `SKIP_TURN` / `FORCE_TIMEOUT_STEP`).
+- **AI & Server:** `@packages/ai` (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`) driven by `BotController`; Fastify 5 + WS + Zod 4 per-game schemas + Redis persistence/PubSub (`redisReplacer`/`redisReviver` preserving `Infinity`) + token-bucket WS throttling + hot-seat owner dispatch + spectator mode + public room directory (`GET /rooms`) + in-room chat with `CHAT_HISTORY` (`MAX_CHAT_HISTORY=50`) + 6-char invite codes (`RoomManager.resolveRoom`).
+- **Web Client:** React 19 + Vite 8 + Tailwind 4 with lazy-loaded rooms (`GameRoom`, `CatanRoom`, `ScotlandYardRoom`, `NightOfTheNinjaRoom`), `RoomChat` (with quick-emoji chips), `RoomInvite` + `?join=`/`?watch=` deep links, `TurnTimer`, `useToasts`, and "Play Again" rematch overlays.
 
 **Local dev:** Server uses `REDIS_URL` if set, otherwise falls back to an in-memory store. For Redis dev: `docker run -d --name redis -p 6379:6379 redis:alpine` before `npm run dev`. Ignore `dump.rdb`.
 **Automated UI testing:** `puppeteer-core` drives headless Chrome against `:5173` + `:3000` (`ui-tests/`). See the `ui-testing` skill.
 **Docs:** [PROJECT_TRACKER.md](./PROJECT_TRACKER.md) (roadmap) · [FIXES.md](./FIXES.md) (bug log & fixes) · [COVERAGE.md](./COVERAGE.md) (test matrix) · [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (architecture).
 
 ## Agent Rules & Guidelines
+
+### New Game Caveat — Documentation First (always applied)
+* When starting to implement any **new game**, always add its documentation **first** (official rules skill in `.agents/skills/<game>-engine/SKILL.md`, roadmap phases in `PROJECT_TRACKER.md`, and references in `AGENTS.md` / `.agents/rules/`) **before** starting engine, AI, server, or UI implementation stages.
 
 ### Hung-Process Guard (always applied)
 * If any command, background process, or spawned server shows no progress for **more than 5 minutes**, stop it (kill by port/PID directly), inspect its logs, fix the root cause, and only then restart and re-verify. Never leave companion processes wedged or spawn duplicate processes while troubleshooting.
@@ -25,6 +28,7 @@
 * [catan-engine](.agents/skills/catan-engine/SKILL.md) — Official Catan Engine Rules
 * [monopoly-engine](.agents/skills/monopoly-engine/SKILL.md) — Official Monopoly Engine Edge-Case Rules
 * [scotland-yard-engine](.agents/skills/scotland-yard-engine/SKILL.md) — Official Scotland Yard Engine Rules & Hidden-Movement Semantics
+* [night-of-the-ninja-engine](.agents/skills/night-of-the-ninja-engine/SKILL.md) — Official Night of the Ninja Rules & Hidden-Information Semantics
 * [troubleshooting](.agents/skills/troubleshooting/SKILL.md) — Known Bugs & Workarounds
 * [consolidate-command](.agents/skills/consolidate-command/SKILL.md) — Consolidating Changes
 * [agent-workflow](.agents/skills/agent-workflow/SKILL.md) — PRAR Execution Modes

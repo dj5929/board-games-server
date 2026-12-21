@@ -1,23 +1,50 @@
 
 
 interface Props {
-  game: 'CATAN' | 'MONOPOLY';
+  game: 'CATAN' | 'MONOPOLY' | 'NIGHT_OF_THE_NINJA';
   onClose: () => void;
 }
 
 export function RulebookModal({ game, onClose }: Props) {
+  const title =
+    game === 'CATAN'
+      ? 'Catan Rules'
+      : game === 'NIGHT_OF_THE_NINJA'
+        ? 'Night of the Ninja Rules'
+        : 'Monopoly Rules';
+
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div className="bg-gray-800 border border-gray-700 p-6 md:p-8 rounded-2xl shadow-2xl max-w-2xl w-full mx-4 animate-fade-in-up overflow-y-auto max-h-[90vh]">
         <div className="flex justify-between items-center mb-6">
           <h2 className="text-2xl md:text-3xl font-black text-white uppercase tracking-widest">
-            {game === 'CATAN' ? 'Catan Rules' : 'Monopoly Rules'}
+            {title}
           </h2>
           <button onClick={onClose} className="text-gray-400 hover:text-white text-3xl leading-none">&times;</button>
         </div>
         
         <div className="text-gray-300 space-y-4">
-          {game === 'CATAN' ? (
+          {game === 'NIGHT_OF_THE_NINJA' ? (
+            <>
+              <h3 className="text-xl font-bold text-red-400">Objective</h3>
+              <p>Deduce allies and rivals across secret Houses (<strong>Lotus</strong>, <strong>Crane</strong>, and the solo <strong>Ronin</strong>). Be the first player to reach <strong>10 Honor Points</strong>.</p>
+
+              <h3 className="text-xl font-bold text-red-400 mt-4">Round Flow</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Secret Houses:</strong> Each round deals fresh House cards (1 = strongest rank, 5 = weakest; Ronin = X in odd player counts).</li>
+                <li><strong>2-Pass Draft:</strong> Receive 3 Ninja cards. Keep 1 and pass 2; keep 1 of the passed cards and discard the last face-down.</li>
+                <li><strong>Night Phases:</strong> Resolved in strict order: <strong>Spy → Mystic → Trickster → Blind Assassin → Shinobi</strong>. Within each phase, lower initiative (1–6) resolves first. You may choose to skip (pass on) playing a matching card to bluff, though skipped cards cannot be played later that round.</li>
+                <li><strong>House Reveal:</strong> Surviving Lotus and Crane members compare lowest (strongest) rank #1–5. All members of the winning House (even eliminated ones) gain a hidden Honor token (2–4 pts). If Ronin survives, Ronin also gains an Honor token.</li>
+              </ul>
+
+              <h3 className="text-xl font-bold text-red-400 mt-4">Special Cards</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Mirror Monk (React):</strong> When targeted for assassination, reflect the kill onto the attacker.</li>
+                <li><strong>Martyr (React):</strong> When targeted, accept elimination and draw a bonus Honor token.</li>
+                <li><strong>Mastermind (Reveal):</strong> Hold until House Reveal to automatically force your House to win the round.</li>
+              </ul>
+            </>
+          ) : game === 'CATAN' ? (
             <>
               <h3 className="text-xl font-bold text-orange-400">Objective</h3>
               <p>Be the first player to reach <strong>10 Victory Points (VP)</strong>.</p>

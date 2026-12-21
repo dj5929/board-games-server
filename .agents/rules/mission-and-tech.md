@@ -12,12 +12,13 @@ A high-performance, browser-based multiplayer board game platform.
 ```text
 .
 ├── packages/
-│   ├── engine-core/            # Shared interfaces, RNG contract, game configs
-│   ├── monopoly-engine/        # Monopoly state machine and rules
-│   ├── catan-engine/           # Catan state machine and rules
-│   ├── scotland-yard-engine/   # Scotland Yard state machine and graph
-│   ├── ai/                     # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot)
-│   ├── server/                 # Fastify + WS server, rooms, persistence, BotController
-│   └── web-client/             # React UI, Lobby, and Game Rooms
-└── ui-tests/                   # Puppeteer E2E browser scripts
+│   ├── engine-core/              # Shared interfaces, RNG contract, game configs
+│   ├── monopoly-engine/          # Monopoly state machine and rules
+│   ├── catan-engine/             # Catan state machine and rules
+│   ├── scotland-yard-engine/     # Scotland Yard state machine and graph
+│   ├── night-of-the-ninja-engine/# Night of the Ninja state machine and cards
+│   ├── ai/                       # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot, NightOfTheNinjaBot)
+│   ├── server/                   # Fastify + WS server, rooms, persistence, BotController
+│   └── web-client/               # React UI, Lobby, and Game Rooms
+└── ui-tests/                     # Puppeteer E2E browser scripts
 ```

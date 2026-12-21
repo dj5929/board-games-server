@@ -267,11 +267,97 @@ describe('Night of the Ninja — Reactions, House Reveal, Projections & Lifecycl
     expect(state.players[2]!.honorTokenCount).toBe(1);
     expect(state.players[3]!.honorTokenCount).toBe(1);
 
-    const round2 = mustReduce(state, { type: 'NEXT_ROUND', playerId: p2 }, rng);
+    const round2Mid = mustReduce(state, { type: 'NEXT_ROUND', playerId: p2 }, rng);
+    expect(round2Mid.phase).toBe('ROUND_SUMMARY');
+    expect(round2Mid.pendingPlayers).toEqual([playerId('p1'), p3, p4]);
+    expect(
+      NightOfTheNinjaEngine.isValidAction(round2Mid, { type: 'NEXT_ROUND', playerId: p2 })
+    ).toBe(false);
+
+    // Remaining players confirm (including FORCE_TIMEOUT_STEP on the last one) -> Round 2 starts
+    let round2 = mustReduce(round2Mid, { type: 'NEXT_ROUND', playerId: playerId('p1') }, rng);
+    round2 = mustReduce(round2, { type: 'NEXT_ROUND', playerId: p3 }, rng);
+    round2 = mustReduce(round2, { type: 'FORCE_TIMEOUT_STEP', playerId: p4 }, rng);
     expect(round2.roundNumber).toBe(2);
     expect(round2.phase).toBe('DRAFT_PASS_1');
     expect(round2.players.every(p => p.isAlive && p.hand.length === 3 && !p.houseRevealed)).toBe(true);
     expect(round2.players[0]!.honorTokenCount).toBe(1);
+  });
+
+  it('handles Mastermind held by surviving Ronin (non-final round), eliminated Ronin, and House override', () => {
+    const p1 = playerId('p1');
+    const p2 = playerId('p2');
+    const p3 = playerId('p3');
+    const p4 = playerId('p4');
+    const p5 = playerId('p5');
+    const rng = new DeterministicRNG([0.2]);
+
+    // 1. Ronin holds Mastermind and survives in round 1 (not >=10 pts yet) -> no House wins, only Ronin gets a token
+    let roninState = setupShinobiState(
+      { p1: 'lotus-1', p2: 'crane-1', p3: 'lotus-2', p4: 'crane-2', p5: 'ronin-x' },
+      { p1: [], p2: [], p3: [], p4: [], p5: ['reveal-mastermind'] },
+      { nightStep: 'SHINOBI' }
+    );
+    for (const pid of [p1, p2, p3, p4, p5]) {
+      roninState = mustReduce(roninState, { type: 'DECLARE_NIGHT_CARDS', playerId: pid, cardIds: [] }, rng);
+    }
+    expect(roninState.phase).toBe('ROUND_SUMMARY');
+    expect(roninState.pendingPlayers).toEqual([p1, p2, p3, p4, p5]);
+    expect(roninState.lastRoundSummary!.winningHouse).toBe('NONE');
+    expect(roninState.lastRoundSummary!.mastermindWinnerId).toBe(p5);
+    expect(roninState.lastRoundSummary!.roninSurvived).toBe(true);
+    expect(roninState.players[0]!.honorTokenCount).toBe(0);
+    expect(roninState.players[1]!.honorTokenCount).toBe(0);
+    expect(roninState.players[4]!.honorTokenCount).toBe(1);
+
+    // RESTART_GAME still works immediately during partial ROUND_SUMMARY ready-check
+    const partialReady = mustReduce(roninState, { type: 'NEXT_ROUND', playerId: p1 }, rng);
+    expect(partialReady.pendingPlayers).toEqual([p2, p3, p4, p5]);
+    const restarted = mustReduce(partialReady, { type: 'RESTART_GAME', playerId: p3 }, rng);
+    expect(restarted.roundNumber).toBe(1);
+    expect(restarted.phase).toBe('DRAFT_PASS_1');
+
+    // 2. Eliminated Ronin holding Mastermind does NOT trigger Mastermind
+    let deadRoninState = setupShinobiState(
+      { p1: 'lotus-1', p2: 'crane-2', p3: 'lotus-2', p4: 'crane-1', p5: 'ronin-x' },
+      { p1: [], p2: [], p3: [], p4: [], p5: ['reveal-mastermind'] },
+      { nightStep: 'SHINOBI' }
+    );
+    deadRoninState = {
+      ...deadRoninState,
+      pendingPlayers: [p1, p2, p3, p4],
+      players: deadRoninState.players.map(p => (p.id === p5 ? { ...p, isAlive: false } : p))
+    };
+    for (const pid of [p1, p2, p3, p4]) {
+      deadRoninState = mustReduce(deadRoninState, { type: 'DECLARE_NIGHT_CARDS', playerId: pid, cardIds: [] }, rng);
+    }
+    expect(deadRoninState.lastRoundSummary!.mastermindWinnerId).toBeUndefined();
+    expect(deadRoninState.lastRoundSummary!.roninSurvived).toBe(false);
+    expect(deadRoninState.lastRoundSummary!.winningHouse).toBe('TIE');
+
+    // 3. Surviving Lotus #5 holding Mastermind overrides Crane #1
+    let lotusOverrideState = setupShinobiState(
+      { p1: 'lotus-5', p2: 'crane-1', p3: 'lotus-4', p4: 'crane-2' },
+      { p1: ['reveal-mastermind'], p2: [], p3: [], p4: [] },
+      { nightStep: 'SHINOBI' }
+    );
+    lotusOverrideState = {
+      ...lotusOverrideState,
+      pendingPlayers: [p1, p2, p4],
+      players: lotusOverrideState.players.map(p => (p.id === p3 ? { ...p, isAlive: false } : p))
+    };
+    for (const pid of [p1, p2, p4]) {
+      lotusOverrideState = mustReduce(
+        lotusOverrideState,
+        { type: 'DECLARE_NIGHT_CARDS', playerId: pid, cardIds: [] },
+        rng
+      );
+    }
+    expect(lotusOverrideState.lastRoundSummary!.winningHouse).toBe('LOTUS');
+    expect(lotusOverrideState.lastRoundSummary!.mastermindWinnerId).toBe(p1);
+    expect(lotusOverrideState.players[0]!.honorTokenCount).toBe(1);
+    expect(lotusOverrideState.players[2]!.honorTokenCount).toBe(1); // Dead Lotus ally still rewarded
+    expect(lotusOverrideState.players[1]!.honorTokenCount).toBe(0);
   });
 
   it('scrubs hidden state cleanly in getStateForPlayer and supports FORCE_TIMEOUT_STEP + RESTART_GAME', () => {

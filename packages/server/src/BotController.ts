@@ -99,9 +99,18 @@ export class BotController {
       if (discarders.length > 0) return discarders;
     }
 
-    // Simultaneous-action phases (e.g. Night of the Ninja drafting/declarations)
+    // Simultaneous-action phases (e.g. Night of the Ninja drafting/declarations/ROUND_SUMMARY)
     // list every actor that still needs to submit in `pendingPlayers`.
     if (Array.isArray(state.pendingPlayers) && state.pendingPlayers.length > 0) {
+      // Never let bots ready up or advance past ROUND_SUMMARY while any human seat
+      // is still pending confirmation; once humans confirm (or in all-bot rooms),
+      // bots finish the step on the next tick.
+      if (
+        state.phase === 'ROUND_SUMMARY' &&
+        state.pendingPlayers.some(id => !room.isBot(id))
+      ) {
+        return [];
+      }
       return state.pendingPlayers.filter(id => room.isBot(id));
     }
 

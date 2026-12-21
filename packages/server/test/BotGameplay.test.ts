@@ -174,4 +174,46 @@ describe('Bot gameplay', () => {
 
     manager.stopCleanup();
   });
+
+  it('pauses at ROUND_SUMMARY when a human seat is in a Night of the Ninja bot room until the human confirms', () => {
+    const manager = new RoomManager();
+    const room = new Room('ninja-human-bots', 'night-of-the-ninja', NightOfTheNinjaEngine as any, makeRng(), ['p1', 'p2', 'p3', 'p4'], undefined, {
+      botSeats: ['p2', 'p3', 'p4']
+    });
+    manager.createRoom(room);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot() as any);
+
+    // Play Round 1 with p1 acting whenever prompted and bots driving p2..p4
+    const bot = new NightOfTheNinjaBot();
+    let steps = 0;
+    while ((room.getState() as any).phase !== 'ROUND_SUMMARY' && (room.getState() as any).status === 'IN_PROGRESS' && steps < 100) {
+      controller.tick();
+      const s = room.getState() as any;
+      if (s.phase === 'ROUND_SUMMARY' || s.status !== 'IN_PROGRESS') break;
+      const humanNeedsDraftOrDeclare = Array.isArray(s.pendingPlayers) && s.pendingPlayers.includes('p1');
+      const humanNeedsResolve = s.activePlayerId === 'p1';
+      if (humanNeedsDraftOrDeclare || humanNeedsResolve) {
+        room.dispatch(bot.decide(s, 'p1', NightOfTheNinjaEngine as any) as any);
+      }
+      steps++;
+    }
+
+    expect((room.getState() as any).phase).toBe('ROUND_SUMMARY');
+
+    // Several bot ticks must NOT skip ROUND_SUMMARY before p1 confirms
+    controller.tick();
+    controller.tick();
+    expect((room.getState() as any).phase).toBe('ROUND_SUMMARY');
+    expect((room.getState() as any).roundNumber).toBe(1);
+
+    // Once p1 confirms NEXT_ROUND, bots finish ROUND_SUMMARY on the next tick
+    room.dispatch({ type: 'NEXT_ROUND', playerId: 'p1' } as any);
+    controller.tick();
+    expect((room.getState() as any).roundNumber).toBe(2);
+    expect((room.getState() as any).phase).toBe('DRAFT_PASS_1');
+
+    manager.stopCleanup();
+  });
 });

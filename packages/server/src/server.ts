@@ -307,6 +307,19 @@ export const buildApp = (logger: boolean = true) => {
             handleChatMessage(room, playerId, 'player', socket, parsed);
             return;
           }
+          // Hot-seat owner may switch which local seat's projection is streamed
+          // to the shared browser during pass-the-device handoff.
+          if (parsed.type === 'HOTSEAT_VIEWER') {
+            if (!room.isHotSeat || playerId !== room.ownerPlayerId) {
+              socket.send(JSON.stringify({ type: 'ERROR', error: 'Hot-seat viewer switching is only allowed for the hot-seat owner' }));
+              return;
+            }
+            const targetId = typeof parsed.playerId === 'string' ? parsed.playerId : null;
+            if (!room.setHotSeatViewer(targetId)) {
+              socket.send(JSON.stringify({ type: 'ERROR', error: 'Invalid hot-seat viewer seat' }));
+            }
+            return;
+          }
           const action = actionSchema.parse(parsed);
           // CRITICAL-1: force playerId to the authenticated socket identity,
           // ignoring any client-supplied value to prevent impersonation.

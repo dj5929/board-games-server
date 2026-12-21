@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Room, createChatMessage, MAX_CHAT_LENGTH, MAX_CHAT_HISTORY, generateRoomCode, ROOM_CODE_LENGTH } from '../src/Room';
+import { Room, SPECTATOR_PLAYER_ID, createChatMessage, MAX_CHAT_LENGTH, MAX_CHAT_HISTORY, generateRoomCode, ROOM_CODE_LENGTH } from '../src/Room';
 import { RedisStore } from '../src/RedisStore';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
@@ -791,6 +791,43 @@ describe('Room', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('switches hot-seat owner projection cleanly and rejects invalid or bot targets', () => {
+      const rng = { next: () => 0.3 };
+      const room = new Room('ninja-hotseat', 'night-of-the-ninja', NightOfTheNinjaEngine as any, rng, ['p1', 'p2', 'p3', 'p4'], undefined, {
+        isHotSeat: true,
+        ownerPlayerId: 'p1',
+        botSeats: ['p4'],
+      });
+      const ownerSend = vi.fn();
+      room.addConnection('p1', { send: ownerSend });
+
+      const initial = JSON.parse(ownerSend.mock.calls[0]![0]!);
+      expect(initial.viewerPlayerId).toBe('p1');
+      expect(initial.botSeats).toEqual(['p4']);
+      expect(initial.state.players[0].hand).toHaveLength(3);
+      expect(initial.state.players[1].hand).toHaveLength(0);
+
+      ownerSend.mockClear();
+      expect(room.setHotSeatViewer('p2')).toBe(true);
+      const p2Payload = JSON.parse(ownerSend.mock.calls[0]![0]!);
+      expect(p2Payload.viewerPlayerId).toBe('p2');
+      expect(p2Payload.state.players[0].hand).toHaveLength(0);
+      expect(p2Payload.state.players[1].hand).toHaveLength(3);
+      expect(p2Payload.state.players[1].houseCard).not.toBeNull();
+      expect(p2Payload.state.players[0].houseCard).toBeNull();
+
+      ownerSend.mockClear();
+      expect(room.setHotSeatViewer(SPECTATOR_PLAYER_ID)).toBe(true);
+      const maskedPayload = JSON.parse(ownerSend.mock.calls[0]![0]!);
+      expect(maskedPayload.viewerPlayerId).toBe(SPECTATOR_PLAYER_ID);
+      expect(maskedPayload.state.players[0].hand).toHaveLength(0);
+      expect(maskedPayload.state.players[1].hand).toHaveLength(0);
+
+      // Bot seats and non-existent seats cannot be viewed.
+      expect(room.setHotSeatViewer('p4')).toBe(false);
+      expect(room.setHotSeatViewer('p99')).toBe(false);
     });
   });
 });

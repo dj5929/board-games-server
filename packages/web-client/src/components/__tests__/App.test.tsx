@@ -3,9 +3,9 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import App from '../../App';
 
 const testHooks = vi.hoisted(() => {
-  let gameType = 'monopoly' as 'monopoly' | 'catan' | 'scotland-yard';
+  let gameType = 'monopoly' as 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja';
   return {
-    setGameType: (g: 'monopoly' | 'catan' | 'scotland-yard') => { gameType = g; },
+    setGameType: (g: 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja') => { gameType = g; },
     getGameType: () => gameType,
   };
 });
@@ -41,6 +41,10 @@ vi.mock('../ScotlandYardRoom', () => ({
   ScotlandYardRoom: () => <div>GAME-SCOTLAND</div>,
 }));
 
+vi.mock('../NightOfTheNinjaRoom', () => ({
+  NightOfTheNinjaRoom: () => <div>GAME-NINJA</div>,
+}));
+
 describe('App', () => {
   it('renders the audio toggle and the lobby initially', async () => {
     render(<App />);
@@ -73,6 +77,13 @@ describe('App', () => {
     render(<App />);
     fireEvent.click(await screen.findByText('JOIN'));
     expect(await screen.findByText('GAME-SCOTLAND')).toBeInTheDocument();
+  });
+
+  it('routes a night-of-the-ninja join into NightOfTheNinjaRoom', async () => {
+    testHooks.setGameType('night-of-the-ninja');
+    render(<App />);
+    fireEvent.click(await screen.findByText('JOIN'));
+    expect(await screen.findByText('GAME-NINJA')).toBeInTheDocument();
   });
 
   it('routes a spectator watch into the game room with no local seats', async () => {

@@ -13,14 +13,16 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │  React Web Client (packages/web-client)                              │
-│  - Code-split Lobby, GameRoom, CatanRoom, ScotlandYardRoom           │
+│  - Code-split Lobby, GameRoom, CatanRoom, ScotlandYardRoom,          │
+│    NightOfTheNinjaRoom                                               │
 │  - RoomChat, RoomInvite (?join=/?watch=), TurnTimer, SoundEngine     │
 ├──────────────────────────────────────────────────────────────────────┤
 │  Fastify + WebSocket Server (packages/server) + AI (packages/ai)     │
 │  - HTTP room API, public directory, short codes, WS auth & rate limit│
 │  - BotController 1s sweep, AFK TurnTimer, Redis Store & PubSub       │
 ├──────────────────────────────────────────────────────────────────────┤
-│  Pure Game Engines (engine-core, monopoly, catan, scotland-yard)     │
+│  Pure Game Engines (engine-core, monopoly, catan, scotland-yard,     │
+│                     night-of-the-ninja)                              │
 │  - reduce(state, action, rng) -> { nextState, events }               │
 │  - isValidAction() gate & getStateForPlayer() hidden projections     │
 └──────────────────────────────────────────────────────────────────────┘
@@ -39,13 +41,14 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
 
 ```text
 packages/
-├── engine-core/            # Shared IGameEngine/IGameState contracts, RNG, GAME_CONFIGS
-├── monopoly-engine/        # Monopoly pure rules engine (2–8 players)
-├── catan-engine/           # Catan pure rules engine (3–4 players)
-├── scotland-yard-engine/   # Scotland Yard pure rules engine & 199-node graph (3–6 players)
-├── ai/                     # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot)
-├── server/                 # Fastify + WS server, Room, RoomManager, RedisStore, PubSubManager, BotController
-└── web-client/             # React 19 + Vite 8 + Tailwind 4 frontend
+├── engine-core/                  # Shared IGameEngine/IGameState contracts, RNG, GAME_CONFIGS
+├── monopoly-engine/              # Monopoly pure rules engine (2–8 players)
+├── catan-engine/                 # Catan pure rules engine (3–4 players)
+├── scotland-yard-engine/         # Scotland Yard pure rules engine & 199-node graph (3–6 players)
+├── night-of-the-ninja-engine/    # Night of the Ninja pure rules engine & 33-card deck (4–11 players)
+├── ai/                           # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot, NightOfTheNinjaBot)
+├── server/                       # Fastify + WS server, Room, RoomManager, RedisStore, PubSubManager, BotController
+└── web-client/                   # React 19 + Vite 8 + Tailwind 4 frontend
 ui-tests/                   # Puppeteer Chrome E2E browser scripts
 .github/workflows/          # ci.yml (CI checks) & deploy.yml (VPS deploy)
 docker-compose.yml          # redis + server + nginx client
@@ -64,16 +67,17 @@ vitest.config.mts           # Root Vitest workspace config
   - `reduce(state, action, rng)` — pure immutable reducer.
   - `isValidAction(state, action)` — fast-fail validation gate.
   - `getStateForPlayer?(state, playerId)` — optional per-player hidden-information projection.
-- **Game Configs (`gameConfig.ts`):** `monopoly` (2–8), `catan` (3–4), `scotland-yard` (3–6), with `isGameType()` runtime guard.
+- **Game Configs (`gameConfig.ts`):** `monopoly` (2–8), `catan` (3–4), `scotland-yard` (3–6), `night-of-the-ninja` (4–11), with `isGameType()` runtime guard.
 
 ---
 
-## 4. The Three Engines & AI (`@packages/ai`)
+## 4. The Four Engines & AI (`@packages/ai`)
 
 - **Monopoly (`@packages/monopoly-engine`):** Starts in `LOBBY`, moves to `IN_PROGRESS` on first valid action (`LOW-9`). Uses `bankMoney: Infinity` (unlimited bank), `BOARD_SPACES_MAP` for O(1) lookups, shallow-cloned state updates, Chance/Chest deck scrubbing in `getStateForPlayer`, `FORCE_END_TURN` (blocked during debt), and `RESTART_GAME` (`GAME_RESTARTED`).
 - **Catan (`@packages/catan-engine`):** Starts in `INITIAL_PLACEMENT_1` → `INITIAL_PLACEMENT_2` → `MAIN_TURN` (with `DISCARD_PHASE` / `ROBBER_PLACEMENT` sub-phases). Lazy clone-on-mutate board (`ensureBoard()`), VP/award recomputation gated to VP-affecting actions, hidden dev-card/deck scrubbing in `getStateForPlayer`, `FORCE_END_TURN` (`MAIN_TURN` only), and `RESTART_GAME`.
 - **Scotland Yard (`@packages/scotland-yard-engine`):** 199-node graph, Mr. X reveal turns `[3, 8, 13, 18, 24]`, `getStateForPlayer` scrubbing Mr. X's position to sentinel `0` on non-reveal turns, win checks for capture / 24 moves survived / all detectives stuck / Mr. X trapped (`_mrXHasValidMove`), `SKIP_TURN`, and `RESTART_GAME`.
-- **AI Strategies (`@packages/ai`):** Stateless `IBotStrategy` classes (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`). `BotController` sweeps `roomManager.allRooms()` every 1 second (`unref()`'d), validates candidate actions via `engine.isValidAction()` before `room.dispatch()`, and skips/retries safely on errors.
+- **Night of the Ninja (`@packages/night-of-the-ninja-engine`):** Secret Lotus/Crane/Ronin Houses, 2-pass draft (`DRAFT_PASS_1` / `DRAFT_PASS_2`), 5-step Night phases (`SPY` → `MYSTIC` → `TRICKSTER` → `BLIND_ASSASSIN` → `SHINOBI`), `REACT_WINDOW`, House reveal & Honor token scoring to 10 pts, `getStateForPlayer` masking opponent hands/Houses/tokens/private knowledge, `FORCE_TIMEOUT_STEP`, and `RESTART_GAME`.
+- **AI Strategies (`@packages/ai`):** Stateless `IBotStrategy` classes (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`). `BotController` sweeps `roomManager.botRooms()` every 1 second (`unref()`'d), supports simultaneous `pendingPlayers` phases, validates candidate actions via `engine.isValidAction()` before `room.dispatch()`, and skips/retries safely on errors.
 
 ---
 
@@ -124,13 +128,13 @@ vitest.config.mts           # Root Vitest workspace config
 
 ## 7. Web Client (`packages/web-client`)
 
-- **Code Splitting (`App.tsx`, `vite.config.ts`):** `React.lazy` + `Suspense` splits `Lobby`, `GameRoom`, `CatanRoom`, and `ScotlandYardRoom` into per-room chunks, with `react`/`react-dom` in `vendor-react`.
+- **Code Splitting (`App.tsx`, `vite.config.ts`):** `React.lazy` + `Suspense` splits `Lobby`, `GameRoom`, `CatanRoom`, `ScotlandYardRoom`, and `NightOfTheNinjaRoom` into per-room chunks, with `react`/`react-dom` in `vendor-react`.
 - **Lobby (`Lobby.tsx`):** Polls `GET /rooms` every 5s with game-type filter pills, supports Hot-Seat vs. Online creation, dynamic `GAME_CONFIGS` player counts, tail-seat bot toggles, public-listing opt-in, manual join/spectate by ID or code, and `?join=`/`?watch=` deep-link auto-entry.
-- **Rooms & Boards:** `*Room` containers own authenticated WebSockets, chat state (`RoomChat`), `TurnTimer`, `RoomInvite`, `useToasts`, `SoundEngine` (procedural Web Audio), and `RESTART_GAME` rematch flows. Presentational boards (`MonopolyBoard`, `CatanBoard`, `ScotlandYardBoard`) are memoized (`React.memo`, `StaticGraph`, batched `ResizeObserver` coordinate sweeps).
+- **Rooms & Boards:** `*Room` containers own authenticated WebSockets, chat state (`RoomChat`), `TurnTimer`, `RoomInvite`, `useToasts`, `SoundEngine` (procedural Web Audio), and `RESTART_GAME` rematch flows. Presentational boards (`MonopolyBoard`, `CatanBoard`, `ScotlandYardBoard`, `NightOfTheNinjaBoard`) are memoized (`React.memo`, `StaticGraph`, batched `ResizeObserver` coordinate sweeps).
 
 ---
 
 ## 8. Containerization, Testing & CI
 
-- **Docker (`docker-compose.yml`):** Orchestrates `redis:7-alpine` (AOF + healthcheck), `server` (`packages/server/Dockerfile` building `@packages/*` incl. `@packages/ai`, running `tsx dist/server.js`), and `client` (`packages/web-client/Dockerfile` + `nginx.conf` SPA fallback).
-- **Testing & CI:** Vitest workspace (`vitest.config.mts`) runs **40 test files / 460 tests**. `.github/workflows/ci.yml` enforces `npm run typecheck`, root + client `oxlint`, `npm test`, and server/client production builds; `.github/workflows/deploy.yml` deploys `main` to the VPS via Docker Compose.
+- **Docker (`docker-compose.yml`):** Orchestrates `redis:7-alpine` (AOF + healthcheck), `server` (`packages/server/Dockerfile` building `@packages/*` incl. `@packages/ai` and `@packages/night-of-the-ninja-engine`, running `tsx dist/server.js`), and `client` (`packages/web-client/Dockerfile` + `nginx.conf` SPA fallback).
+- **Testing & CI:** Vitest workspace (`vitest.config.mts`) runs **46 test files / 532 tests**. `.github/workflows/ci.yml` enforces `npm run typecheck`, root + client `oxlint`, `npm test`, and server/client production builds; `.github/workflows/deploy.yml` deploys `main` to the VPS via Docker Compose.

@@ -140,6 +140,10 @@ describe('Lobby', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select Scotland Yard' }));
     expect(Array.from(combo().options).map(o => o.value)).toEqual(['3', '4', '5', '6']);
     expect(combo()).toHaveValue('4');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select Night of the Ninja' }));
+    expect(Array.from(combo().options).map(o => o.value)).toEqual(['4', '5', '6', '7', '8', '9', '10', '11']);
+    expect(combo()).toHaveValue('4');
   });
 
   it('creates an online game joining with only the creator seat', async () => {
@@ -529,6 +533,13 @@ describe('Lobby', () => {
 
     await screen.findByText('No Scotland Yard rooms right now.');
     expect(screen.getByText('0 live')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter to Night of the Ninja rooms' }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(`${API_URL}/rooms?gameType=night-of-the-ninja`);
+      expect(screen.getByRole('button', { name: 'Filter to Night of the Ninja rooms' })).toHaveAttribute('aria-pressed', 'true');
+    });
+    await screen.findByText('No Night of the Ninja rooms right now.');
   });
 
   it('shows a room code and an Invite copy button on each public room row (Phase 40)', async () => {

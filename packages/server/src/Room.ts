@@ -108,6 +108,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   private spectatorTokens: Map<string, string> = new Map();
   private pubsub: PubSubManager | null = null;
   private turnTimer: ReturnType<typeof setInterval> | null = null;
+  private hotSeatViewerId: string | null = null;
   // Dirty-flag persistence: back-to-back saveState() calls (constructor write +
   // token issuance, connection events, every dispatch's state write) coalesce
   // into a single Redis write per microtask turn instead of N serialized writes.
@@ -166,6 +167,35 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   /** The game engine this room is running (used by the AI to explore legal moves). */
   public getEngine(): IGameEngine<S, A, E> {
     return this.engine;
+  }
+
+  /** Switch the active projection seat for a hot-seat owner connection so
+   *  multiple humans on one shared screen can view their own secret hands
+   *  during pass-the-device handoff without exposing other players' secrets. */
+  public setHotSeatViewer(viewerId: string | null): boolean {
+    if (!this.isHotSeat) return false;
+    if (
+      viewerId !== null &&
+      viewerId !== SPECTATOR_PLAYER_ID &&
+      (!this.hasPlayer(viewerId) || this.isBot(viewerId))
+    ) {
+      return false;
+    }
+    this.hotSeatViewerId = viewerId;
+    if (this.ownerPlayerId) {
+      const ownerConn = this.connections.get(this.ownerPlayerId);
+      if (ownerConn) {
+        this.deliverStateToConnection(ownerConn, this.effectiveViewerId(this.ownerPlayerId), this.timerMeta());
+      }
+    }
+    return true;
+  }
+
+  private effectiveViewerId(pid: string): string {
+    if (this.isHotSeat && pid === this.ownerPlayerId && this.hotSeatViewerId) {
+      return this.hotSeatViewerId;
+    }
+    return pid;
   }
 
   /**
@@ -269,7 +299,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.disconnectedAt.delete(playerId);
     this.lastActivity = Date.now();
     this.saveState();
-    this.deliverStateToConnection(connection, playerId, this.timerMeta());
+    this.deliverStateToConnection(connection, this.effectiveViewerId(playerId), this.timerMeta());
   }
 
   public removeConnection(playerId: string) {
@@ -490,12 +520,14 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   /** Serialize a STATE_UPDATE message for one recipient. `stateForConn` is the
    *  per-player projection (or the raw state when an engine has no hidden info),
    *  and `spectatorCount` reports the live observer tally on this instance. */
-  private stateMessage(stateForConn: S, timer: unknown): string {
+  private stateMessage(stateForConn: S, timer: unknown, viewerId?: string): string {
     return JSON.stringify({
       type: 'STATE_UPDATE',
       state: stateForConn,
       timer,
       spectatorCount: this.spectatorConnections.size,
+      botSeats: Array.from(this.botSeats),
+      ...(viewerId !== undefined ? { viewerPlayerId: viewerId } : {}),
     });
   }
 
@@ -503,7 +535,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     const stateForConn = typeof this.engine.getStateForPlayer === 'function'
       ? this.engine.getStateForPlayer(this.state, playerId(targetPlayerId))
       : this.state;
-    connection.send(this.stateMessage(stateForConn, timer));
+    connection.send(this.stateMessage(stateForConn, timer, targetPlayerId));
   }
 
   private deliverStateToConnections(timer: unknown) {
@@ -521,7 +553,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
 
     const spectatorState = this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID));
-    const spectatorPayload = this.stateMessage(spectatorState, timer);
+    const spectatorPayload = this.stateMessage(spectatorState, timer, SPECTATOR_PLAYER_ID);
 
     // Engines with a shared projection (e.g. Monopoly masked decks) or states
     // where the spectator projection equals the raw state (e.g. Scotland Yard
@@ -536,16 +568,13 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       return;
     }
 
-    let rawPayload: string | null = null;
     for (const [pid, conn] of this.connections.entries()) {
-      const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(pid));
-      if (stateForPlayer === this.state) {
-        rawPayload ??= this.stateMessage(this.state, timer);
-        conn.send(rawPayload);
-      } else if (stateForPlayer === spectatorState) {
+      const viewerId = this.effectiveViewerId(pid);
+      const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(viewerId));
+      if (stateForPlayer === spectatorState && viewerId === SPECTATOR_PLAYER_ID) {
         conn.send(spectatorPayload);
       } else {
-        conn.send(this.stateMessage(stateForPlayer, timer));
+        conn.send(this.stateMessage(stateForPlayer, timer, viewerId));
       }
     }
     for (const conn of this.spectatorConnections.values()) {
