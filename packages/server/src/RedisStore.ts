@@ -88,6 +88,29 @@ export const RedisStore = {
     return redis !== null;
   },
 
+  /** Liveness probe for Redis-backed readiness checks (`/readyz`). */
+  async ping(): Promise<boolean> {
+    if (!redis) return true;
+    try {
+      const reply = await redis.ping();
+      return reply === 'PONG';
+    } catch {
+      return false;
+    }
+  },
+
+  /** Close the shared Redis connection during graceful shutdown. */
+  async disconnect(): Promise<void> {
+    if (!redis) return;
+    const client = redis;
+    redis = null;
+    try {
+      await client.quit();
+    } catch {
+      client.disconnect();
+    }
+  },
+
   duplicateClient(): Redis | null {
     if (redis) {
       return redis.duplicate();

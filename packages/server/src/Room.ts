@@ -3,8 +3,15 @@ import crypto from 'node:crypto';
 import { RedisStore, redisReplacer } from './RedisStore';
 import type { PubSubManager, RoomBroadcastMessage, ChatMessage } from './PubSubManager';
 import { resolveTimeoutTargets, type GenericRoomState } from './gameAdapters';
+import { ErrorCodes, type ErrorCode } from './errorCodes';
 
 const ROOM_TTL_SECONDS = 30 * 60;
+
+/** Version stamped into persisted room snapshots (Architecture Rule 16). */
+export const ROOM_SNAPSHOT_SCHEMA_VERSION = 1;
+
+/** Upper bound on the in-memory crash/repro action ring buffer (Rule 26). */
+export const MAX_REPRO_ACTIONS = 50;
 
 /** Hard cap on a single chat line. Longer messages are rejected before they
  *  are ever relayed, keeping the broadcast stream light and the log readable. */
@@ -66,6 +73,10 @@ export interface IClientConnection {
  *  (Monopoly decks, Catan dev cards, Scotland Yard Mr. X position). */
 export const SPECTATOR_PLAYER_ID = '__spectator__';
 
+function classifyActionError(error: string): ErrorCode {
+  return /turn/i.test(error) ? ErrorCodes.NOT_YOUR_TURN : ErrorCodes.INVALID_ACTION;
+}
+
 export interface IRoomOptions {
   /** Hot-seat rooms are played from a single shared browser. The room's owner
    *  session is then allowed to dispatch actions for *any* seat, because all
@@ -88,6 +99,16 @@ export interface IRoomOptions {
    *  Generated from the unambiguous alphabet when not supplied, and persisted /
    *  restored with the Redis snapshot so rehydrated rooms keep their code. */
   roomCode?: string;
+  /** Per-room RNG seed used to reproduce a room's transitions (Rule 26). */
+  seed?: number;
+}
+
+/** Optional optimistic-concurrency metadata supplied by a client action. */
+export interface IDispatchOptions {
+  /** Reject the action unless the authoritative stateVersion matches. */
+  expectedVersion?: number;
+  /** Per-player monotonic sequence number for duplicate-click suppression. */
+  clientSeq?: number;
 }
 
 export class Room<S extends IGameState, A extends IPlayerAction, E extends IGameEvent> {
@@ -121,6 +142,18 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   private isRehydrated = false;
   private onBotStateChanged: (() => void) | null = null;
   private botSeatsList: readonly string[];
+  /** Monotonic state version incremented on every accepted transition (Rule 15). */
+  private stateVersion = 0;
+  /** Replay metadata ring buffer (Rule 26); bounded and serializable. */
+  private initialSeed: number | null = null;
+  private reproActions: A[] = [];
+  /** Last accepted client sequence per player for duplicate-click suppression. */
+  private lastClientSeq: Map<string, number> = new Map();
+  /** Synchronous re-entrancy guard/queue for dispatch() (Rule 14). */
+  private dispatching = false;
+  private dispatchQueue: Array<{ action: A; options: IDispatchOptions }> = [];
+  /** Ordered chain of pending Redis writes so graceful shutdown can flush. */
+  private pendingWrites: Promise<void> = Promise.resolve();
   public turnStartedAt: number;
   public readonly turnTimeLimitMs: number;
   public sessionTokens: Map<string, string> = new Map();
@@ -152,6 +185,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.botSeatsList = Array.from(this.botSeats);
     this.isPublic = options.isPublic ?? false;
     this.roomCode = options.roomCode ?? generateRoomCode();
+    this.initialSeed = typeof options.seed === 'number' ? options.seed : null;
     this.isRehydrated = !!initialState;
     // Skip the redundant persistence write on the rehydrate path: loadState()
     // has just read this exact snapshot from the store, so writing it straight
@@ -249,8 +283,9 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     });
   }
 
-  private writeSnapshot() {
+  private writeSnapshot(): Promise<void> {
     const data = {
+      schemaVersion: ROOM_SNAPSHOT_SCHEMA_VERSION,
       id: this.id,
       gameType: this.gameType,
       state: this.state,
@@ -264,9 +299,24 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       sessionTokens: Array.from(this.sessionTokens.entries()),
       tokenIssuedAt: Array.from(this.tokenIssuedAt.entries()),
       disconnectedAt: Array.from(this.disconnectedAt.entries()),
-      lastActivity: this.lastActivity
+      lastActivity: this.lastActivity,
+      stateVersion: this.stateVersion,
+      initialSeed: this.initialSeed,
+      reproActions: this.reproActions,
+      lastClientSeq: Array.from(this.lastClientSeq.entries())
     };
-    void RedisStore.set(`room:${this.id}`, JSON.stringify(data, redisReplacer), ROOM_TTL_SECONDS);
+    const write = RedisStore.set(`room:${this.id}`, JSON.stringify(data, redisReplacer), ROOM_TTL_SECONDS)
+      .catch(() => {});
+    this.pendingWrites = this.pendingWrites.then(() => write).catch(() => {});
+    return write;
+  }
+
+  /** Force a final coalesced snapshot write and await all pending Redis writes.
+   *  Used by graceful shutdown (Architecture Rule 17). */
+  public async flushState(): Promise<void> {
+    this.dirty = false;
+    this.writeSnapshot();
+    await this.pendingWrites;
   }
 
   // Restore state from Redis (used by RoomManager)
@@ -288,10 +338,32 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     if (data.roomCode) {
       (this as { roomCode: string }).roomCode = data.roomCode;
     }
+    this.stateVersion = typeof data.stateVersion === 'number' && data.stateVersion >= 0 ? data.stateVersion : 0;
+    if (typeof data.initialSeed === 'number') {
+      this.initialSeed = data.initialSeed;
+    }
+    this.reproActions = Array.isArray(data.reproActions)
+      ? data.reproActions.slice(-MAX_REPRO_ACTIONS)
+      : [];
+    this.lastClientSeq = new Map(Array.isArray(data.lastClientSeq) ? data.lastClientSeq : []);
   }
 
   public getState(): S {
     return this.state;
+  }
+
+  /** Monotonic version of the authoritative state (incremented per accept). */
+  public getStateVersion(): number {
+    return this.stateVersion;
+  }
+
+  /** Bounded replay metadata for reproducing rare rules bugs (Rule 26). */
+  public getReproInfo(): { initialSeed: number | null; stateVersion: number; lastNActions: A[] } {
+    return {
+      initialSeed: this.initialSeed,
+      stateVersion: this.stateVersion,
+      lastNActions: this.reproActions.slice()
+    };
   }
 
   public addConnection(playerId: string, connection: IClientConnection) {
@@ -456,18 +528,70 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
   }
 
-  public dispatch(action: A) {
+  public dispatch(action: A, options: IDispatchOptions = {}) {
+    // Rule 14: keep the dispatch critical section atomic. If a synchronous
+    // listener (e.g. a send callback) re-enters dispatch(), queue the nested
+    // action and run it only after the current transition has fully committed.
+    if (this.dispatching) {
+      this.dispatchQueue.push({ action, options });
+      return;
+    }
+    this.dispatching = true;
+    try {
+      this.dispatchInternal(action, options);
+      while (this.dispatchQueue.length > 0) {
+        const next = this.dispatchQueue.shift()!;
+        this.dispatchInternal(next.action, next.options);
+      }
+    } finally {
+      this.dispatching = false;
+    }
+  }
+
+  private dispatchInternal(action: A, options: IDispatchOptions) {
     this.lastActivity = Date.now();
+
+    // Rule 15: optimistic-concurrency checks before any state mutation.
+    if (options.expectedVersion !== undefined && options.expectedVersion !== this.stateVersion) {
+      this.sendRejected(
+        action.playerId,
+        `Stale action: expected version ${options.expectedVersion}, current version is ${this.stateVersion}`,
+        ErrorCodes.STALE_VERSION
+      );
+      return;
+    }
+    if (options.clientSeq !== undefined) {
+      const lastSeq = this.lastClientSeq.has(action.playerId)
+        ? this.lastClientSeq.get(action.playerId)!
+        : -1;
+      if (options.clientSeq <= lastSeq) {
+        this.sendRejected(
+          action.playerId,
+          'Duplicate or out-of-order action sequence',
+          ErrorCodes.STALE_VERSION
+        );
+        return;
+      }
+    }
+
     if (!this.engine.isValidAction(this.state, action)) {
-      this.sendRejected(action.playerId, 'INVALID_ACTION');
+      this.sendRejected(action.playerId, ErrorCodes.INVALID_ACTION, ErrorCodes.INVALID_ACTION);
       return;
     }
     const result = this.engine.reduce(this.state, action, this.rng);
     if (!result.success) {
-      this.sendRejected(action.playerId, result.error);
+      this.sendRejected(action.playerId, result.error, classifyActionError(result.error));
       return;
     }
+    if (options.clientSeq !== undefined) {
+      this.lastClientSeq.set(action.playerId, options.clientSeq);
+    }
     this.state = result.data.nextState;
+    this.stateVersion += 1;
+    this.reproActions.push(action);
+    if (this.reproActions.length > MAX_REPRO_ACTIONS) {
+      this.reproActions.shift();
+    }
     this.turnStartedAt = Date.now();
     this.saveState();
     if (result.data.events.length > 0) {
@@ -496,6 +620,9 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       return;
     }
     this.state = message.state as S;
+    if (typeof message.stateVersion === 'number') {
+      this.stateVersion = message.stateVersion;
+    }
     if (message.events && message.events.length > 0) {
       this.broadcastRemoteState(message.timer);
       this.broadcastRemoteEvents(message.events as E[]);
@@ -523,13 +650,13 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
   }
 
-  private sendRejected(playerId: string, error: string) {
+  private sendRejected(playerId: string, error: string, code: ErrorCode = ErrorCodes.INVALID_ACTION) {
     let conn = this.connections.get(playerId);
     if (!conn && this.isHotSeat && this.ownerPlayerId) {
       conn = this.connections.get(this.ownerPlayerId);
     }
     if (conn && typeof conn.send === 'function') {
-      this.safeSend(conn, JSON.stringify({ type: 'ACTION_REJECTED', error }));
+      this.safeSend(conn, JSON.stringify({ type: 'ACTION_REJECTED', error, code }));
     }
   }
 
@@ -541,6 +668,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       type: 'STATE_UPDATE',
       state: stateForConn,
       timer,
+      stateVersion: this.stateVersion,
       spectatorCount: this.spectatorConnections.size,
       botSeats: this.botSeatsList,
       ...(viewerId !== undefined ? { viewerPlayerId: viewerId } : {}),
@@ -613,7 +741,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     const timer = this.timerMeta();
     this.deliverStateToConnections(timer);
     if (publishToPubSub && this.pubsub) {
-      this.pubsub.publish(this.id, { state: this.state, timer });
+      this.pubsub.publish(this.id, { state: this.state, timer, stateVersion: this.stateVersion });
     }
   }
 
@@ -637,7 +765,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       this.safeSend(conn, payload);
     }
     if (this.pubsub) {
-      this.pubsub.publish(this.id, { state: this.state, events, timer: this.timerMeta() });
+      this.pubsub.publish(this.id, { state: this.state, events, timer: this.timerMeta(), stateVersion: this.stateVersion });
     }
   }
 

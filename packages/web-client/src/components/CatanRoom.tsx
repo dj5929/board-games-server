@@ -1,8 +1,7 @@
-import { useEffect, useState, useRef, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import type { ICatanState, ResourceType, CatanPlayer } from '@packages/catan-engine';
 import type { PlayerId } from '@packages/engine-core';
 import { CatanTradeManager } from './CatanTradeManager';
-import { clearStoredSession } from '../utils/session';
 import { CatanBoard } from './CatanBoard';
 import { SoundEngine } from '../utils/SoundEngine';
 import { Dice3D } from './Dice3D';
@@ -10,13 +9,10 @@ import { RulebookModal } from './RulebookModal';
 import { CatanDiscardModal } from './CatanDiscardModal';
 import { CatanRobberVictimModal } from './CatanRobberVictimModal';
 import { CatanDevCardManager } from './CatanDevCardManager';
-import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
-import { RoomChat, type ChatMessage } from './RoomChat';
+import { TurnTimer } from './TurnTimer';
 import { RoomInvite } from './RoomInvite';
-import { useToasts } from '../hooks/useToasts';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-const WS_URL = API_URL.replace(/^http/, 'ws');
+import { RoomShell } from './RoomShell';
+import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
 
 interface Props {
   roomId: string;
@@ -27,20 +23,9 @@ interface Props {
   onLeave: () => void;
 }
 
-interface EventLogEntry {
-  id: string;
-  time: string;
-  msg: string;
-}
-
 export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, roomCode, onLeave }: Props) {
   const [state, setState] = useState<ICatanState | null>(null);
   const [error, setError] = useState('');
-  const { toasts, addToast } = useToasts();
-  const [eventLog, setEventLog] = useState<EventLogEntry[]>([]);
-  const [showEventLog, setShowEventLog] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [showChat, setShowChat] = useState(false);
   const [diceRoll, setDiceRoll] = useState<{dice1: number, dice2: number} | null>(null);
   const [buildMode, setBuildMode] = useState<'SETTLEMENT' | 'ROAD' | 'CITY' | null>(null);
   const [showTradeManager, setShowTradeManager] = useState(false);
@@ -50,23 +35,136 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   const [isPlayingKnight, setIsPlayingKnight] = useState(false);
   const [isPlayingRoadBuilding, setIsPlayingRoadBuilding] = useState(false);
   const [roadBuildingEdges, setRoadBuildingEdges] = useState<string[]>([]);
-  const [turnTimer, setTurnTimer] = useState<TurnTimerMeta | undefined>(undefined);
-  const [spectatorCount, setSpectatorCount] = useState(0);
   const isSpectator = !!spectatorId;
-  const wsRef = useRef<WebSocket | null>(null);
-  const localPlayerIdsKey = localPlayerIds.join(',');
-  const stableLocalPlayerIds = useMemo(
-    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
-    [localPlayerIdsKey]
-  );
 
-  // Event log is stored oldest-first; reverse once per log change for display.
-  const reversedEventLog = useMemo(() => [...eventLog].reverse(), [eventLog]);
+  function handleFrame(data: any, ctx: RoomFrameContext) {
+    if (data.type === 'STATE_UPDATE') {
+      setState(data.state);
+      setBuildMode(null); // Reset build mode on state update
+    } else if (data.type === 'EVENTS') {
+      data.events.forEach((ev: any) => {
+        let msg = '';
+        if (ev.type === 'DICE_ROLLED') {
+          msg = `Dice rolled: ${ev.total} (${ev.dice1} + ${ev.dice2})`;
+          SoundEngine.playDiceRoll();
+          setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
+        } else if (ev.type === 'TURN_ENDED') {
+          msg = `Turn ended. Next player: ${ev.nextPlayerId}`;
+        } else if (ev.type === 'TURN_TIMED_OUT') {
+          msg = `${ev.playerId} ran out of time. Turn passed to ${ev.nextPlayerId}.`;
+        } else if (ev.type === 'SETTLEMENT_BUILT') {
+          msg = `Settlement built by ${ev.playerId}`;
+        } else if (ev.type === 'ROAD_BUILT') {
+          msg = `Road built by ${ev.playerId}`;
+        } else if (ev.type === 'CITY_UPGRADED') {
+          msg = `City upgraded by ${ev.playerId}`;
+        } else if (ev.type === 'RESOURCES_RECEIVED') {
+          msg = `${ev.playerId} received resources: ${Object.entries(ev.resources).filter(([,v]:any) => v > 0).map(([k,v]) => `${v} ${k}`).join(', ')}`;
+        } else if (ev.type === 'BANK_TRADE') {
+          msg = `${ev.playerId} traded ${ev.cost} ${ev.offerResource} for ${ev.amount} ${ev.requestResource} with Bank.`;
+        } else if (ev.type === 'TRADE_PROPOSED') {
+          msg = `${ev.trade.fromPlayerId} proposed a trade to ${ev.trade.toPlayerId}.`;
+          if (stableLocalPlayerIds.includes(ev.trade.toPlayerId) || stableLocalPlayerIds.includes(ev.trade.fromPlayerId)) {
+            setShowTradeManager(true);
+          }
+        } else if (ev.type === 'TRADE_ACCEPTED') {
+          msg = `Trade accepted!`;
+          setShowTradeManager(false);
+        } else if (ev.type === 'TRADE_REJECTED') {
+          msg = `Trade rejected.`;
+          setShowTradeManager(false);
+        } else if (ev.type === 'TRADE_CANCELLED') {
+          msg = `Trade cancelled.`;
+          setShowTradeManager(false);
+        } else if (ev.type === 'GAME_OVER') {
+          msg = `${ev.winnerId} has won the game!`;
+          SoundEngine.playVictorySound();
+        } else if (ev.type === 'GAME_RESTARTED') {
+          msg = 'Rematch started! Board reset.';
+          ctx.clearEventLog();
+          setBuildMode(null);
+          setIsPlayingKnight(false);
+          setIsPlayingRoadBuilding(false);
+          setRoadBuildingEdges([]);
+          setRobberHexId(null);
+          setShowTradeManager(false);
+          setShowDevCardManager(false);
+          setDiceRoll(null);
+        } else if (ev.type === 'LONGEST_ROAD_AWARDED') {
+          msg = `${ev.playerId} now has the Longest Road (${ev.length} roads)!`;
+        } else if (ev.type === 'LARGEST_ARMY_AWARDED') {
+          msg = `${ev.playerId} now has the Largest Army (${ev.size} knights)!`;
+        } else if (ev.type === 'RESOURCES_DISCARDED') {
+          msg = `${ev.playerId} discarded ${ev.amount} resources.`;
+        } else if (ev.type === 'ROBBER_MOVED') {
+          msg = `${ev.playerId} moved the Robber!`;
+        } else if (ev.type === 'STOLEN_RESOURCE') {
+          msg = `${ev.thiefId} stole a resource from ${ev.victimId}.`;
+        } else if (ev.type === 'DEV_CARD_BOUGHT') {
+          msg = `${ev.playerId} bought a Development Card.`;
+        } else if (ev.type === 'DEV_CARD_PLAYED') {
+          msg = `${ev.playerId} played a ${ev.cardType.replace(/_/g, ' ')} card.`;
+        }
+
+        if (['SETTLEMENT_BUILT', 'ROAD_BUILT', 'CITY_UPGRADED'].includes(ev.type)) {
+          SoundEngine.playCatanBuild();
+        }
+
+        if (msg) {
+          ctx.addToast(msg);
+          ctx.appendEventLog(msg);
+        }
+      });
+    } else if (data.type === 'ACTION_REJECTED') {
+      ctx.addToast(`Action rejected: ${data.error}`);
+      setBuildMode(null);
+    } else if (data.type === 'ERROR') {
+      setError(data.error);
+      ctx.addToast(`Error: ${data.error}`);
+      setBuildMode(null);
+    }
+  }
+
+  const {
+    reconnecting,
+    connectionError,
+    toasts,
+    addToast,
+    eventLog,
+    showEventLog,
+    setShowEventLog,
+    dispatch: sendAction,
+    sendChat,
+    chatMessages,
+    showChat,
+    setShowChat,
+    turnTimer,
+    spectatorCount,
+    stableLocalPlayerIds,
+  } = useGameRoom({
+    roomId,
+    localPlayerIds,
+    sessionToken,
+    spectatorId,
+    disconnectMessage: 'Connection closed',
+    onMessage: handleFrame,
+    onReconnect: () => {
+      setBuildMode(null);
+      setIsPlayingKnight(false);
+      setIsPlayingRoadBuilding(false);
+      setRoadBuildingEdges([]);
+      setRobberHexId(null);
+      setShowTradeManager(false);
+      setShowDevCardManager(false);
+      setDiceRoll(null);
+      setError('');
+    },
+  });
 
   const activePlayerId = state?.activePlayerId || '';
   const isMyTurn = localPlayerIds.includes(activePlayerId);
 
-  // Victims for the Robber Victim Modal — recomputed only when the target hex or
+  // Victims for the Robber Victim Modal - recomputed only when the target hex or
   // the board changes, not on every unrelated render.
   const robberVictims = useMemo<CatanPlayer[]>(() => {
     if (!robberHexId || !state) return [];
@@ -81,162 +179,42 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
     );
   }, [robberHexId, state, activePlayerId]);
 
-  useEffect(() => {
-    let isActive = true;
-    const primaryPlayerId = stableLocalPlayerIds[0];
-    const ws = new WebSocket(
-      isSpectator
-        ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
-    );
-    wsRef.current = ws;
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === 'STATE_UPDATE') {
-        setTurnTimer(data.timer);
-        setSpectatorCount(data.spectatorCount ?? 0);
-        setState(data.state);
-        setBuildMode(null); // Reset build mode on state update
-      } else if (data.type === 'EVENTS') {
-        data.events.forEach((ev: any) => {
-          let msg = '';
-          if (ev.type === 'DICE_ROLLED') {
-            msg = `Dice rolled: ${ev.total} (${ev.dice1} + ${ev.dice2})`;
-            SoundEngine.playDiceRoll();
-            setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
-          } else if (ev.type === 'TURN_ENDED') {
-            msg = `Turn ended. Next player: ${ev.nextPlayerId}`;
-          } else if (ev.type === 'TURN_TIMED_OUT') {
-            msg = `${ev.playerId} ran out of time. Turn passed to ${ev.nextPlayerId}.`;
-          } else if (ev.type === 'SETTLEMENT_BUILT') {
-            msg = `Settlement built by ${ev.playerId}`;
-          } else if (ev.type === 'ROAD_BUILT') {
-            msg = `Road built by ${ev.playerId}`;
-          } else if (ev.type === 'CITY_UPGRADED') {
-            msg = `City upgraded by ${ev.playerId}`;
-          } else if (ev.type === 'RESOURCES_RECEIVED') {
-            msg = `${ev.playerId} received resources: ${Object.entries(ev.resources).filter(([,v]:any) => v > 0).map(([k,v]) => `${v} ${k}`).join(', ')}`;
-          } else if (ev.type === 'BANK_TRADE') {
-            msg = `${ev.playerId} traded ${ev.cost} ${ev.offerResource} for ${ev.amount} ${ev.requestResource} with Bank.`;
-          } else if (ev.type === 'TRADE_PROPOSED') {
-            msg = `${ev.trade.fromPlayerId} proposed a trade to ${ev.trade.toPlayerId}.`;
-            if (stableLocalPlayerIds.includes(ev.trade.toPlayerId) || stableLocalPlayerIds.includes(ev.trade.fromPlayerId)) {
-              setShowTradeManager(true);
-            }
-          } else if (ev.type === 'TRADE_ACCEPTED') {
-            msg = `Trade accepted!`;
-            setShowTradeManager(false);
-          } else if (ev.type === 'TRADE_REJECTED') {
-            msg = `Trade rejected.`;
-            setShowTradeManager(false);
-          } else if (ev.type === 'TRADE_CANCELLED') {
-            msg = `Trade cancelled.`;
-            setShowTradeManager(false);
-          } else if (ev.type === 'GAME_OVER') {
-            msg = `${ev.winnerId} has won the game!`;
-            SoundEngine.playVictorySound();
-          } else if (ev.type === 'GAME_RESTARTED') {
-            msg = 'Rematch started! Board reset.';
-            setEventLog([]);
-            setBuildMode(null);
-            setIsPlayingKnight(false);
-            setIsPlayingRoadBuilding(false);
-            setRoadBuildingEdges([]);
-            setRobberHexId(null);
-            setShowTradeManager(false);
-            setShowDevCardManager(false);
-            setDiceRoll(null);
-          } else if (ev.type === 'LONGEST_ROAD_AWARDED') {
-            msg = `${ev.playerId} now has the Longest Road (${ev.length} roads)!`;
-          } else if (ev.type === 'LARGEST_ARMY_AWARDED') {
-            msg = `${ev.playerId} now has the Largest Army (${ev.size} knights)!`;
-          } else if (ev.type === 'RESOURCES_DISCARDED') {
-            msg = `${ev.playerId} discarded ${ev.amount} resources.`;
-          } else if (ev.type === 'ROBBER_MOVED') {
-            msg = `${ev.playerId} moved the Robber!`;
-          } else if (ev.type === 'STOLEN_RESOURCE') {
-            msg = `${ev.thiefId} stole a resource from ${ev.victimId}.`;
-          } else if (ev.type === 'DEV_CARD_BOUGHT') {
-            msg = `${ev.playerId} bought a Development Card.`;
-          } else if (ev.type === 'DEV_CARD_PLAYED') {
-            msg = `${ev.playerId} played a ${ev.cardType.replace(/_/g, ' ')} card.`;
-          }
-          
-          if (['SETTLEMENT_BUILT', 'ROAD_BUILT', 'CITY_UPGRADED'].includes(ev.type)) {
-            SoundEngine.playCatanBuild();
-          }
-          
-          if (msg) {
-            addToast(msg);
-            setEventLog(prev => [...prev, {
-              id: crypto.randomUUID(),
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-              msg
-            }]);
-          }
-        });
-      } else if (data.type === 'CHAT_HISTORY') {
-        setChatMessages(Array.isArray(data.messages) ? data.messages : []);
-      } else if (data.type === 'CHAT_MESSAGE') {
-        setChatMessages(prev => [...prev, data.message]);
-      } else if (data.type === 'ACTION_REJECTED') {
-        addToast(`Action rejected: ${data.error}`);
-        setBuildMode(null);
-      } else if (data.type === 'ERROR') {
-        setError(data.error);
-        addToast(`Error: ${data.error}`);
-        setBuildMode(null);
-      }
-    };
-
-    ws.onclose = (ev) => {
-      if (ev?.code === 1008) clearStoredSession();
-      if (isActive) setError('Connection closed');
-    };
-
-    return () => {
-      isActive = false;
-      ws.close();
-    };
-  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
-
   const isPlacementPhase = state?.turnPhase === 'INITIAL_PLACEMENT_1' || state?.turnPhase === 'INITIAL_PLACEMENT_2';
   const placementBuildMode = isPlacementPhase
     ? (state?.placementStep === 'SETTLEMENT' ? 'SETTLEMENT' : 'ROAD')
     : buildMode;
 
   const handleRollDice = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'ROLL_DICE', playerId: activePlayerId }));
+    sendAction({ type: 'ROLL_DICE', playerId: activePlayerId });
   };
 
   const handleEndTurn = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'END_TURN', playerId: activePlayerId }));
+    sendAction({ type: 'END_TURN', playerId: activePlayerId });
   };
 
   const handleVertexClick = (vertexId: string) => {
     if (!isMyTurn) return;
     if (isPlacementPhase) {
-      wsRef.current?.send(JSON.stringify({ type: 'PLACE_INITIAL_SETTLEMENT', playerId: activePlayerId, vertexId }));
+      sendAction({ type: 'PLACE_INITIAL_SETTLEMENT', playerId: activePlayerId, vertexId });
       return;
     }
     if (buildMode === 'SETTLEMENT') {
-      wsRef.current?.send(JSON.stringify({ type: 'BUILD_SETTLEMENT', playerId: activePlayerId, vertexId }));
+      sendAction({ type: 'BUILD_SETTLEMENT', playerId: activePlayerId, vertexId });
     } else if (buildMode === 'CITY') {
-      wsRef.current?.send(JSON.stringify({ type: 'UPGRADE_CITY', playerId: activePlayerId, vertexId }));
+      sendAction({ type: 'UPGRADE_CITY', playerId: activePlayerId, vertexId });
     }
   };
 
   const handleEdgeClick = (edgeId: string) => {
     if (!isMyTurn) return;
     if (isPlacementPhase) {
-      wsRef.current?.send(JSON.stringify({ type: 'PLACE_INITIAL_ROAD', playerId: activePlayerId, edgeId }));
+      sendAction({ type: 'PLACE_INITIAL_ROAD', playerId: activePlayerId, edgeId });
       return;
     }
     if (isPlayingRoadBuilding) {
       const newEdges = [...roadBuildingEdges, edgeId];
       if (newEdges.length === 2) {
-        wsRef.current?.send(JSON.stringify({ type: 'PLAY_ROAD_BUILDING', playerId: activePlayerId, edgeId1: newEdges[0], edgeId2: newEdges[1] }));
+        sendAction({ type: 'PLAY_ROAD_BUILDING', playerId: activePlayerId, edgeId1: newEdges[0], edgeId2: newEdges[1] });
         setIsPlayingRoadBuilding(false);
         setRoadBuildingEdges([]);
       } else {
@@ -246,7 +224,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       return;
     }
     if (buildMode === 'ROAD') {
-      wsRef.current?.send(JSON.stringify({ type: 'BUILD_ROAD', playerId: activePlayerId, edgeId }));
+      sendAction({ type: 'BUILD_ROAD', playerId: activePlayerId, edgeId });
     }
   };
 
@@ -261,10 +239,10 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   const handleMoveRobberOrKnight = (targetPlayerId?: string) => {
     if (!robberHexId) return;
     if (isPlayingKnight) {
-      wsRef.current?.send(JSON.stringify({ type: 'PLAY_KNIGHT', playerId: activePlayerId, hexId: robberHexId, targetPlayerId }));
+      sendAction({ type: 'PLAY_KNIGHT', playerId: activePlayerId, hexId: robberHexId, targetPlayerId });
       setIsPlayingKnight(false);
     } else {
-      wsRef.current?.send(JSON.stringify({ type: 'MOVE_ROBBER', playerId: activePlayerId, hexId: robberHexId, targetPlayerId }));
+      sendAction({ type: 'MOVE_ROBBER', playerId: activePlayerId, hexId: robberHexId, targetPlayerId });
     }
     setRobberHexId(null);
   };
@@ -280,53 +258,49 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
 
   const handleDiscard = (resources: Record<Exclude<ResourceType, 'DESERT'>, number>) => {
     if (!discardingPlayerId) return;
-    wsRef.current?.send(JSON.stringify({ type: 'DISCARD_RESOURCES', playerId: discardingPlayerId, resources }));
+    sendAction({ type: 'DISCARD_RESOURCES', playerId: discardingPlayerId, resources });
   };
 
   const handleBuyDevCard = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'BUY_DEV_CARD', playerId: activePlayerId }));
+    sendAction({ type: 'BUY_DEV_CARD', playerId: activePlayerId });
   };
 
   const handlePlayYearOfPlenty = (res1: any, res2: any) => {
-    wsRef.current?.send(JSON.stringify({ type: 'PLAY_YEAR_OF_PLENTY', playerId: activePlayerId, resource1: res1, resource2: res2 }));
+    sendAction({ type: 'PLAY_YEAR_OF_PLENTY', playerId: activePlayerId, resource1: res1, resource2: res2 });
   };
 
   const handlePlayMonopoly = (res: any) => {
-    wsRef.current?.send(JSON.stringify({ type: 'PLAY_MONOPOLY', playerId: activePlayerId, resource: res }));
+    sendAction({ type: 'PLAY_MONOPOLY', playerId: activePlayerId, resource: res });
   };
 
   const handleTradeBank = (offerResource: ResourceType, requestResource: ResourceType, amount: number) => {
-    wsRef.current?.send(JSON.stringify({ type: 'TRADE_BANK', playerId: activePlayerId, offerResource, requestResource, amount }));
+    sendAction({ type: 'TRADE_BANK', playerId: activePlayerId, offerResource, requestResource, amount });
   };
 
   const handleProposeTrade = (toPlayerId: PlayerId, offer: any, request: any) => {
-    wsRef.current?.send(JSON.stringify({ type: 'PROPOSE_TRADE', playerId: activePlayerId, toPlayerId, offer, request }));
+    sendAction({ type: 'PROPOSE_TRADE', playerId: activePlayerId, toPlayerId, offer, request });
   };
 
   const handleAcceptTrade = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'ACCEPT_TRADE', playerId: localPlayerIds[0] }));
+    sendAction({ type: 'ACCEPT_TRADE', playerId: localPlayerIds[0] });
   };
 
   const handleRejectTrade = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'REJECT_TRADE', playerId: localPlayerIds[0] }));
+    sendAction({ type: 'REJECT_TRADE', playerId: localPlayerIds[0] });
   };
 
   const handleCancelTrade = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'CANCEL_TRADE', playerId: activePlayerId }));
-  };
-
-  const handleSendChat = (text: string) => {
-    wsRef.current?.send(JSON.stringify({ type: 'CHAT', text }));
+    sendAction({ type: 'CANCEL_TRADE', playerId: activePlayerId });
   };
 
   const handleRematch = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'RESTART_GAME', playerId: localPlayerIds[0] }));
+    sendAction({ type: 'RESTART_GAME', playerId: localPlayerIds[0] });
   };
 
-  if (error) {
+  if (error || connectionError) {
     return (
       <div className="text-center">
-        <p className="text-red-400 mb-4">{error}</p>
+        <p className="text-red-400 mb-4">{error || connectionError}</p>
         <button onClick={onLeave} className="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg transition-colors">Return to Lobby</button>
       </div>
     );
@@ -345,6 +319,20 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-6 relative p-2 md:p-4">
+      <RoomShell
+        reconnecting={reconnecting}
+        toasts={toasts}
+        eventLog={eventLog}
+        showEventLog={showEventLog}
+        onCloseEventLog={() => setShowEventLog(false)}
+        showChat={showChat}
+        chatMessages={chatMessages}
+        onSendChat={sendChat}
+        onCloseChat={() => setShowChat(false)}
+        localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
+        localSenderRole={isSpectator ? 'spectator' : 'player'}
+        toastTone="orange"
+      >
       {myPendingDiscards > 0 && discardingPlayer && (
         <CatanDiscardModal 
           requiredAmount={myPendingDiscards} 
@@ -398,15 +386,6 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
         />
       )}
 
-      {/* Toast Notifications */}
-      <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
-        {toasts.map(t => (
-          <div key={t.id} className="bg-gray-800 text-white border border-orange-500/50 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
-            {t.msg}
-          </div>
-        ))}
-      </div>
-
       <div className="flex flex-wrap justify-between items-center gap-3 bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
         <div>
           <h2 className="text-xl font-bold break-all">Catan Room: <span className="text-orange-400 font-mono">{roomId}</span></h2>
@@ -434,37 +413,6 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
           <button onClick={onLeave} className="text-gray-400 hover:text-white transition-colors underline text-sm ml-2">Leave</button>
         </div>
       </div>
-
-      {showEventLog && (
-        <div className="absolute top-24 right-4 md:right-8 w-[calc(100vw-2rem)] sm:w-80 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
-          <div className="bg-gray-800 p-3 border-b border-gray-700 flex justify-between items-center">
-            <h3 className="font-bold text-gray-200">Event Log</h3>
-            <button onClick={() => setShowEventLog(false)} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
-          </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-2 flex flex-col-reverse">
-            {reversedEventLog.length === 0 ? (
-              <p className="text-gray-500 text-sm text-center my-4">No events yet.</p>
-            ) : (
-              reversedEventLog.map(ev => (
-                <div key={ev.id} className="text-sm border-b border-gray-800 pb-2">
-                  <span className="text-gray-500 text-xs mr-2">[{ev.time}]</span>
-                  <span className="text-gray-300">{ev.msg}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {showChat && (
-        <RoomChat
-          messages={chatMessages}
-          onSend={handleSendChat}
-          onClose={() => setShowChat(false)}
-          localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
-          localSenderRole={isSpectator ? 'spectator' : 'player'}
-        />
-      )}
 
       <CatanBoard state={state} playerId={activePlayerId} buildMode={placementBuildMode} onVertexClick={handleVertexClick} onEdgeClick={handleEdgeClick} onHexClick={handleHexClick}>
         <div className="bg-gray-800 rounded-2xl p-6 border border-gray-700 shadow-xl flex flex-col gap-6">
@@ -562,7 +510,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
                  <button 
                    onClick={() => {
                      if (roadBuildingEdges.length === 1) {
-                       wsRef.current?.send(JSON.stringify({ type: 'PLAY_ROAD_BUILDING', playerId: activePlayerId, edgeId1: roadBuildingEdges[0] }));
+                       sendAction({ type: 'PLAY_ROAD_BUILDING', playerId: activePlayerId, edgeId1: roadBuildingEdges[0] });
                      }
                      setIsPlayingRoadBuilding(false);
                      setRoadBuildingEdges([]);
@@ -625,6 +573,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
           </div>
         </div>
       )}
+      </RoomShell>
     </div>
   );
 }

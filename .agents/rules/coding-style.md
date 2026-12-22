@@ -27,7 +27,7 @@ Maps repository coding conventions directly to the companion skills in `.agents/
 - **Immutability:** Use `readonly` for arrays and objects to enforce compile-time immutability. Prefer immutable helpers such as `toSorted()` (`js-tosorted-immutable`) over in-place mutation.
 - **Strict TSConfig:**
   - Root `tsconfig.json` (engines, `@packages/ai`, `@packages/server`): `strict: true`, `noUncheckedIndexedAccess: true` (always guard indexed array and `Record` lookups, e.g., `boardSpaces[index]?.ownerId`), and `exactOptionalPropertyTypes: true` (omit optional props or conditionally spread `...(prop !== undefined ? { prop } : {})` rather than passing `undefined`).
-  - `packages/web-client/tsconfig.app.json` (`typescript@~6.0.2`): `verbatimModuleSyntax: true` (use `import type` for type-only imports), `erasableSyntaxOnly: true` (avoid runtime TS-only syntax like `enum` or constructor parameter properties), `noUnusedLocals`, `noUnusedParameters`, and `noFallthroughCasesInSwitch`.
+  - `packages/web-client/tsconfig.app.json` (`typescript@~6.0.3`): `verbatimModuleSyntax: true` (use `import type` for type-only imports), `erasableSyntaxOnly: true` (avoid runtime TS-only syntax like `enum` or constructor parameter properties), `noUnusedLocals`, `noUnusedParameters`, and `noFallthroughCasesInSwitch`.
 
 ---
 

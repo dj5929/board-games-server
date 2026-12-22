@@ -88,16 +88,18 @@ For optional local Redis setup, see [.agents/skills/start-servers/SKILL.md](../.
 | `packages/server/test/qa-redis.test.ts` | 13 | `redisReplacer`/`redisReviver` `Infinity`/`NaN`, in-memory fallback, save coalescing, rehydration |
 | `packages/server/test/qa-pubsub.test.ts` | 6 | Pub/Sub publish/subscribe/unsubscribe, tagged JSON, malformed payload isolation |
 | `packages/server/test/qa-rooms.test.ts` | 26 | Room lifecycle, tokens, bot seats, hot-seat/spectators, chat history, echo dedupe, disconnect cleanup |
-| `packages/server/test/qa-http-ws.test.ts` | 20 | HTTP validation/join/spectate/directory, WS auth/projections/anti-spoofing, chat history, token-bucket throttling |
+| `packages/server/test/qa-http-ws.test.ts` | 26 | HTTP validation/join/spectate/directory, `/healthz` + `/readyz`, WS auth/projections/anti-spoofing, machine error codes, `stateVersion`/stale envelope rejection, WS `Origin` + `maxPayload` hardening, chat history, token-bucket throttling |
 | `packages/server/test/qa-stress.test.ts` | 9 | Scale (10/100/1000 rooms), dispatch/chat endurance, cleanup sweep, `MAX_ROOMS`, fault injection |
 | `packages/server/test/qa-known-defects.test.ts` | 7 | `BUG-006` stale close, `BUG-007` invalid filter 400, `BUG-001` proto `gameType` 400, `BUG-008` rate limit 429, `BUG-010` `safeSend` |
+| `packages/server/test/qa-lifecycle.test.ts` | 3 | Bounded production Redis readiness retries, graceful shutdown flushes snapshots/clears room manager/closes server (`Rules 17, 20`) |
 | `packages/web-client/src/components/__tests__/qa-components.test.tsx` | 18 | RTL tests: `CatanDevCardManager`, `CatanDiscardModal`, `CatanRobberVictimModal`, `CatanTradeManager`, `RulebookModal` |
-| **Total** | **275** | **275 passing / 0 failing** |
+| **Total** | **284** | **284 passing / 0 failing** |
 
 ### Core Techniques
 - **Deterministic RNG & Immutability:** Seeded `mulberry32`/`DeterministicRNG` providers; states deep-frozen and `structuredClone`d prior to reduction.
 - **Randomized Legal Walks & Projection Matrices:** Seeded walks select legal `isValidAction` moves to terminal states; every viewer (`player`, `spectator`) is checked against masked fields.
 - **Fuzzing, Time & Fault Injection:** Exercises `__proto__`/`constructor`/`toString`/`hasOwnProperty`, faked `Date`/`setInterval` timers (preserving `process.hrtime`), real HTTP `app.inject()` + ephemeral `ws` clients, Redis rejections, throwing bots, and throwing socket `send()`.
+- **Reliability & Lifecycle Contracts (Rules 14-18, 20, 21, 25-27):** Synchronous re-entrant `Room.dispatch()` queuing, `stateVersion` stale/duplicate rejection, legacy/incompatible snapshot schema migration, seeded repro ring buffer, production Redis readiness retries, graceful shutdown flushing, health/readiness probes, WS `Origin`/`maxPayload` hardening, machine error codes, shared `useGameRoom` reconnect policy, and Scotland Yard clickable-move legality/interaction tests.
 
 ---
 

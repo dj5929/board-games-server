@@ -5,6 +5,8 @@ import rateLimit from '@fastify/rate-limit';
 import { roomManager } from './RoomManager';
 import { Room, createChatMessage, generateRoomCode } from './Room';
 import { BotController } from './BotController';
+import { RedisStore } from './RedisStore';
+import { ErrorCodes, type ErrorCode } from './errorCodes';
 import { CatanBot, CluedoBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot, SplendorBot, TicketToRideBot } from '@packages/ai';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
@@ -14,13 +16,9 @@ import { CluedoEngine } from '@packages/cluedo-engine';
 import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
 import { SplendorEngine } from '@packages/splendor-engine';
 import type { IGameEngine, IGameState, IPlayerAction, IGameEvent } from '@packages/engine-core';
-import { GAME_CONFIGS, isGameType } from '@packages/engine-core';
-import { actionSchemaByGame } from './schemas';
+import { GAME_CONFIGS, isGameType, createSeededRandom } from '@packages/engine-core';
+import { actionSchemaByGame, dispatchOptionsSchema } from './schemas';
 import crypto from 'node:crypto';
-
-const CryptoRandomProvider = {
-  next: () => crypto.randomBytes(4).readUInt32LE(0) / 0xffffffff
-};
 
 export const ENGINES: Record<string, IGameEngine<IGameState, IPlayerAction, IGameEvent>> = {
   'monopoly': MonopolyEngine,
@@ -52,6 +50,29 @@ const CORS_ORIGINS = (process.env.CORS_ORIGIN ?? DEFAULT_CORS_ORIGINS.join(','))
   .map(s => s.trim())
   .filter(Boolean);
 
+/** Hard byte cap for inbound WebSocket frames (Rule 21). */
+export const WS_MAX_PAYLOAD_BYTES = 64 * 1024;
+
+/** Best-effort Origin check for WebSocket upgrades (browsers bypass CORS
+ *  preflight on WS upgrades). Non-browser clients that omit Origin are allowed;
+ *  a present Origin must match the configured CORS allowlist (Rule 21). */
+export function isWsOriginAllowed(
+  origin: string | undefined,
+  allowedOrigins: readonly string[] = CORS_ORIGINS
+): boolean {
+  if (!origin) return true;
+  if (allowedOrigins.includes('*')) return true;
+  return allowedOrigins.includes(origin);
+}
+
+function sendError(
+  socket: { send: (data: string) => void },
+  error: string,
+  code: ErrorCode
+): void {
+  socket.send(JSON.stringify({ type: 'ERROR', error, code }));
+}
+
 /** Per-socket token bucket: refills `refillPerSec` tokens each second up to
  *  `maxBurst`, starting with `initial` tokens. Prevents chat/action spam from
  *  flooding the broadcast pipeline. */
@@ -76,24 +97,62 @@ export function createTokenBucket(maxBurst: number, refillPerSec: number, initia
 function handleChatMessage(room: Room<IGameState, IPlayerAction, IGameEvent>, senderId: string, senderRole: 'player' | 'spectator', socket: { send: (data: string) => void }, raw: unknown) {
   const message = createChatMessage(raw, senderId, senderRole, room.id);
   if (!message) {
-    socket.send(JSON.stringify({ type: 'ERROR', error: 'Invalid message' }));
+    sendError(socket, 'Invalid message', ErrorCodes.INVALID_MESSAGE);
     return;
   }
   room.broadcastChat(message);
 }
 
-export const buildApp = (logger: boolean = true) => {
+export interface BuildAppOptions {
+  /** Override the global HTTP rate-limit window cap (default: 100 req/min). */
+  rateLimitMax?: number;
+}
+
+export const buildApp = (logger: boolean = true, options: BuildAppOptions = {}) => {
   const fastify = Fastify({ logger });
   roomManager.setLogger({ log: (msg: string) => fastify.log.info(msg) });
   roomManager.setPubSubLogger({ log: (msg: string) => fastify.log.info(msg) });
 
   fastify.register(cors, { origin: CORS_ORIGINS });
-  fastify.register(rateLimit, { max: 100, timeWindow: '1 minute' });
-  fastify.register(fastifyWebsocket);
+  fastify.register(rateLimit, { max: options.rateLimitMax ?? 100, timeWindow: '1 minute' });
+  fastify.register(fastifyWebsocket, {
+    options: {
+      maxPayload: WS_MAX_PAYLOAD_BYTES,
+      // Rule 21: validate a browser-supplied Origin before completing the
+      // WebSocket upgrade (CORS preflight does not apply to browser WS).
+      verifyClient: (
+        info: { origin?: string; req?: { headers?: Record<string, string | string[] | undefined> } },
+        cb: (verify: boolean, code?: number, name?: string) => void
+      ) => {
+        const headerOrigin = info.req?.headers?.origin;
+        const origin = info.origin ?? (Array.isArray(headerOrigin) ? headerOrigin[0] : headerOrigin);
+        if (isWsOriginAllowed(origin)) {
+          cb(true);
+          return;
+        }
+        cb(false, 403, 'Origin not allowed');
+      },
+    },
+  });
 
   // Register routes inside an async plugin so @fastify/rate-limit has finished
   // installing its onRoute hook before any route is declared.
   fastify.register(async function (fastify) {
+    // Rule 18: lightweight liveness/readiness probes for Docker/Compose and
+    // reverse proxies. Liveness stays cheap; readiness pings Redis when configured.
+    fastify.get('/healthz', { config: { rateLimit: false } }, async () => ({ status: 'ok' }));
+    fastify.get('/readyz', { config: { rateLimit: false } }, async (_request, reply) => {
+      const redisConfigured = Boolean(process.env.REDIS_URL);
+      if (redisConfigured) {
+        const healthy = await RedisStore.ping();
+        if (!healthy) {
+          return reply.status(503).send({ status: 'unavailable', redis: 'unavailable' });
+        }
+        return { status: 'ok', redis: 'ok' };
+      }
+      return { status: 'ok', redis: 'disabled' };
+    });
+
     fastify.post<{ Body: { playerCount?: number; gameType?: string; hotSeat?: boolean; bots?: string[]; isPublic?: boolean } }>('/rooms', async (request, reply) => {
       const body = request.body || {};
       const gameType = body.gameType || 'monopoly';
@@ -136,9 +195,10 @@ export const buildApp = (logger: boolean = true) => {
         roomCode = generateRoomCode();
       }
 
+      const seed = crypto.randomBytes(4).readUInt32LE(0);
       const room = new Room<IGameState, IPlayerAction, IGameEvent>(
-        roomId, gameType, engine, CryptoRandomProvider, playerIds, undefined,
-        { isHotSeat, ownerPlayerId: isHotSeat ? playerIds[0]! : null, turnTimeLimitMs: TURN_TIME_LIMIT_MS, botSeats, isPublic, roomCode }
+        roomId, gameType, engine, createSeededRandom(seed), playerIds, undefined,
+        { isHotSeat, ownerPlayerId: isHotSeat ? playerIds[0]! : null, turnTimeLimitMs: TURN_TIME_LIMIT_MS, botSeats, isPublic, roomCode, seed }
       );
       roomManager.createRoom(room);
 
@@ -248,16 +308,16 @@ export const buildApp = (logger: boolean = true) => {
         const spectatorLimiter = createTokenBucket(20, 10, 10);
         socket.on('message', (message: string) => {
           if (!spectatorLimiter.consume()) {
-            socket.send(JSON.stringify({ type: 'ERROR', error: 'Rate limit exceeded' }));
+            sendError(socket, 'Rate limit exceeded', ErrorCodes.RATE_LIMITED);
             return;
           }
           try {
             const parsed = JSON.parse(message.toString());
-            if (parsed.type === 'CHAT') {
+            if (parsed && parsed.type === 'CHAT') {
               handleChatMessage(room, spectatorId, 'spectator', socket, parsed);
             }
           } catch {
-            socket.send(JSON.stringify({ type: 'ERROR', error: 'Invalid payload' }));
+            sendError(socket, 'Invalid payload', ErrorCodes.INVALID_PAYLOAD);
           }
         });
 
@@ -313,53 +373,75 @@ export const buildApp = (logger: boolean = true) => {
       const playerLimiter = createTokenBucket(20, 10, 10);
       socket.on('message', (message: string) => {
         if (!playerLimiter.consume()) {
-           socket.send(JSON.stringify({ type: 'ERROR', error: 'Rate limit exceeded' }));
-           return;
+          sendError(socket, 'Rate limit exceeded', ErrorCodes.RATE_LIMITED);
+          return;
         }
 
+        let parsed: any;
         try {
-          const parsed = JSON.parse(message.toString());
-          // Chat is not a game action: it is validated and relayed directly,
-          // entirely outside the engine's action schema.
-          if (parsed.type === 'CHAT') {
-            handleChatMessage(room, playerId, 'player', socket, parsed);
-            return;
-          }
-          // Hot-seat owner may switch which local seat's projection is streamed
-          // to the shared browser during pass-the-device handoff.
-          if (parsed.type === 'HOTSEAT_VIEWER') {
-            if (!room.isHotSeat || playerId !== room.ownerPlayerId) {
-              socket.send(JSON.stringify({ type: 'ERROR', error: 'Hot-seat viewer switching is only allowed for the hot-seat owner' }));
-              return;
-            }
-            const targetId = typeof parsed.playerId === 'string' ? parsed.playerId : null;
-            if (!room.setHotSeatViewer(targetId)) {
-              socket.send(JSON.stringify({ type: 'ERROR', error: 'Invalid hot-seat viewer seat' }));
-            }
-            return;
-          }
-          const action = actionSchema.parse(parsed);
-          // CRITICAL-1: force playerId to the authenticated socket identity,
-          // ignoring any client-supplied value to prevent impersonation.
-          // EXCEPTION (hot-seat): in a hot-seat room every seat belongs to the
-          // owner's single shared browser, so the owner's session is trusted to
-          // dispatch on behalf of any of the room's seats. Other seats in the
-          // same room (e.g. online joiners) stay strictly bound to their own id.
-          let dispatchPlayerId: string = playerId;
-          const claimedPlayerId = (action as { playerId?: string }).playerId;
-          if (
-            room.isHotSeat &&
-            playerId === room.ownerPlayerId &&
-            claimedPlayerId &&
-            room.hasPlayer(claimedPlayerId) &&
-            !room.isBot(claimedPlayerId)
-          ) {
-            dispatchPlayerId = claimedPlayerId;
-          }
-          room.dispatch({ ...(action as object), playerId: dispatchPlayerId } as Parameters<typeof room.dispatch>[0]);
+          parsed = JSON.parse(message.toString());
         } catch {
-          socket.send(JSON.stringify({ type: 'ERROR', error: 'Invalid payload' }));
+          sendError(socket, 'Invalid payload', ErrorCodes.INVALID_PAYLOAD);
+          return;
         }
+        if (!parsed || typeof parsed !== 'object') {
+          sendError(socket, 'Invalid payload', ErrorCodes.INVALID_SCHEMA);
+          return;
+        }
+
+        // Chat is not a game action: it is validated and relayed directly,
+        // entirely outside the engine's action schema.
+        if (parsed.type === 'CHAT') {
+          handleChatMessage(room, playerId, 'player', socket, parsed);
+          return;
+        }
+        // Hot-seat owner may switch which local seat's projection is streamed
+        // to the shared browser during pass-the-device handoff.
+        if (parsed.type === 'HOTSEAT_VIEWER') {
+          if (!room.isHotSeat || playerId !== room.ownerPlayerId) {
+            sendError(socket, 'Hot-seat viewer switching is only allowed for the hot-seat owner', ErrorCodes.FORBIDDEN);
+            return;
+          }
+          const targetId = typeof parsed.playerId === 'string' ? parsed.playerId : null;
+          if (!room.setHotSeatViewer(targetId)) {
+            sendError(socket, 'Invalid hot-seat viewer seat', ErrorCodes.INVALID_VIEWER);
+          }
+          return;
+        }
+
+        let action: unknown;
+        const dispatchOptions: { expectedVersion?: number; clientSeq?: number } = {};
+        try {
+          action = actionSchema.parse(parsed);
+          const envelope = dispatchOptionsSchema.parse(parsed);
+          if (envelope.expectedVersion !== undefined) dispatchOptions.expectedVersion = envelope.expectedVersion;
+          if (envelope.clientSeq !== undefined) dispatchOptions.clientSeq = envelope.clientSeq;
+        } catch {
+          sendError(socket, 'Invalid payload', ErrorCodes.INVALID_SCHEMA);
+          return;
+        }
+
+        // CRITICAL-1: force playerId to the authenticated socket identity,
+        // ignoring any client-supplied value to prevent impersonation.
+        // EXCEPTION (hot-seat): in a hot-seat room every seat belongs to the
+        // owner's single shared browser, so the owner's session is trusted to
+        // dispatch on behalf of any of the room's seats. Other seats in the
+        // same room (e.g. online joiners) stay strictly bound to their own id.
+        let dispatchPlayerId: string = playerId;
+        const claimedPlayerId = (action as { playerId?: string }).playerId;
+        if (
+          room.isHotSeat &&
+          playerId === room.ownerPlayerId &&
+          claimedPlayerId &&
+          room.hasPlayer(claimedPlayerId) &&
+          !room.isBot(claimedPlayerId)
+        ) {
+          dispatchPlayerId = claimedPlayerId;
+        }
+        room.dispatch(
+          { ...(action as object), playerId: dispatchPlayerId } as Parameters<typeof room.dispatch>[0],
+          dispatchOptions
+        );
       });
 
       socket.on('close', (code, reason) => {
@@ -379,6 +461,20 @@ export const buildApp = (logger: boolean = true) => {
 
 export const start = async () => {
   const fastify = buildApp(process.env.LOG_ENABLED !== 'false');
+
+  // Rule 20: in production with Redis configured, fail fast if Redis is
+  // unreachable after bounded retries rather than serving broken rooms.
+  if (process.env.NODE_ENV === 'production' && process.env.REDIS_URL) {
+    const redisReady = await waitForRedisReady();
+    if (!redisReady) {
+      fastify.log.error('[Server] Redis is unreachable in production; aborting startup');
+      await fastify.close().catch(() => {});
+      await RedisStore.disconnect().catch(() => {});
+      process.exit(1);
+      return;
+    }
+  }
+
   try {
     await fastify.listen({ port: PORT, host: HOST });
   } catch (err) {
@@ -394,7 +490,83 @@ export const start = async () => {
   void roomManager.initFromRedis(ENGINES).catch(err => {
     fastify.log.error(`[RoomManager] Rehydration failed: ${err}`);
   });
+
+  // Rule 17: graceful shutdown on SIGTERM/SIGINT.
+  let shuttingDown = false;
+  const handleSignal = (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    fastify.log.info(`[Server] Received ${signal}; shutting down gracefully`);
+    void shutdown(fastify)
+      .then(() => process.exit(0))
+      .catch((err) => {
+        fastify.log.error(`[Server] Shutdown error: ${err}`);
+        process.exit(1);
+      });
+  };
+  process.once('SIGTERM', () => handleSignal('SIGTERM'));
+  process.once('SIGINT', () => handleSignal('SIGINT'));
 };
+
+/** Bounded Redis readiness check used at production boot (Rule 20). */
+export async function waitForRedisReady(options: {
+  attempts?: number;
+  retryDelayMs?: number;
+  pingTimeoutMs?: number;
+  ping?: () => Promise<boolean>;
+} = {}): Promise<boolean> {
+  const attempts = Math.max(1, options.attempts ?? 5);
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? 1000);
+  const pingTimeoutMs = Math.max(1, options.pingTimeoutMs ?? 2000);
+  const ping = options.ping ?? (() => RedisStore.ping());
+
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let ok = false;
+    try {
+      const timeout = new Promise<boolean>((resolve) => {
+        setTimeout(() => resolve(false), pingTimeoutMs);
+      });
+      ok = await Promise.race([
+        Promise.resolve().then(ping).catch(() => false),
+        timeout,
+      ]);
+    } catch {
+      ok = false;
+    }
+    if (ok) return true;
+    if (attempt < attempts && retryDelayMs > 0) {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, retryDelayMs);
+      });
+    }
+  }
+  return false;
+}
+
+/**
+ * Graceful shutdown orchestration (Rule 17): stop bots, stop accepting new
+ * HTTP/WS traffic, close sockets/turn timers, flush pending snapshot writes,
+ * then disconnect Redis before the process exits.
+ */
+export async function shutdown(fastify: ReturnType<typeof buildApp>): Promise<void> {
+  botController.stop();
+  roomManager.setOnBotActivity(null);
+  try {
+    await fastify.close();
+  } catch (err) {
+    fastify.log.error(`[Server] Error closing HTTP server: ${err}`);
+  }
+  try {
+    await roomManager.destroy();
+  } catch (err) {
+    fastify.log.error(`[Server] Error destroying room manager: ${err}`);
+  }
+  try {
+    await RedisStore.disconnect();
+  } catch (err) {
+    fastify.log.error(`[Server] Error disconnecting Redis: ${err}`);
+  }
+}
 
 if (typeof require !== 'undefined' && require.main === module) {
   start();

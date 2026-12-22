@@ -1,14 +1,30 @@
 
 import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
-import type { ScotlandYardState } from '@packages/scotland-yard-engine';
+import type { ScotlandYardState, TransportType } from '@packages/scotland-yard-engine';
 import { scotlandYardPositions, scotlandYardGraph } from '@packages/scotland-yard-engine';
+import type { ScotlandYardMoveOption } from '../utils/scotlandYardMoves';
 
 interface Props {
   state: ScotlandYardState | null;
   localPlayerIds: string[];
   hideMrX?: boolean;
+  /** Legal destinations for the local active player; omitted/empty keeps the board read-only. */
+  availableMoves?: readonly ScotlandYardMoveOption[];
+  /** Called when the player picks a destination and transport (one click or via disambiguation). */
+  onMove?: (targetNode: number, ticketType: TransportType) => void;
+  /** Current player position, highlighted while picking a move. */
+  originNode?: number | null;
+  /** First leg destination of an in-progress double move, highlighted as the waypoint. */
+  waypointNode?: number | null;
 }
+
+const TRANSPORT_TICKET_LABELS: Record<TransportType, string> = {
+  taxi: 'Taxi',
+  bus: 'Bus',
+  underground: 'Underground',
+  secret: 'Secret',
+};
 
 const VIEWPORT_WIDTH = 1600;
 const VIEWPORT_HEIGHT = 1200;
@@ -123,10 +139,40 @@ const PlayerTokens = memo(function PlayerTokens({ state, localPlayerIds, hideMrX
   );
 });
 
-export const ScotlandYardBoard = memo(function ScotlandYardBoard({ state, localPlayerIds, hideMrX }: Props) {
+export const ScotlandYardBoard = memo(function ScotlandYardBoard({
+  state,
+  localPlayerIds,
+  hideMrX,
+  availableMoves = [],
+  onMove,
+  originNode = null,
+  waypointNode = null,
+}: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [fitScale, setFitScale] = useState(0.5);
   const [ready, setReady] = useState(false);
+  const [disambiguation, setDisambiguation] = useState<ScotlandYardMoveOption | null>(null);
+
+  // Identity check against the current option list drops stale pickers when
+  // the server state invalidates the target without an extra effect render.
+  const activeDisambiguation =
+    disambiguation !== null && availableMoves.includes(disambiguation)
+      ? disambiguation
+      : null;
+
+  const handleTargetClick = (option: ScotlandYardMoveOption) => {
+    if (!onMove) return;
+    if (option.ticketTypes.length === 1) {
+      onMove(option.targetNode, option.ticketTypes[0]!);
+      return;
+    }
+    setDisambiguation(option);
+  };
+
+  const handleChooseTransport = (targetNode: number, ticketType: TransportType) => {
+    onMove?.(targetNode, ticketType);
+    setDisambiguation(null);
+  };
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -181,8 +227,88 @@ export const ScotlandYardBoard = memo(function ScotlandYardBoard({ state, localP
               >
                 <StaticGraph />
                 {state && <PlayerTokens state={state} localPlayerIds={localPlayerIds} hideMrX={hideMrX} />}
+                {originNode !== null && scotlandYardPositions[originNode] && (
+                  <g transform={`translate(${scotlandYardPositions[originNode]!.x}, ${scotlandYardPositions[originNode]!.y})`} pointerEvents="none">
+                    <circle r="19" fill="none" stroke="#38bdf8" strokeWidth="3" strokeDasharray="4 4" />
+                  </g>
+                )}
+                {waypointNode !== null && scotlandYardPositions[waypointNode] && (
+                  <g transform={`translate(${scotlandYardPositions[waypointNode]!.x}, ${scotlandYardPositions[waypointNode]!.y})`} pointerEvents="none">
+                    <circle r="23" fill="none" stroke="#a855f7" strokeWidth="4" strokeDasharray="7 4" />
+                  </g>
+                )}
+                {onMove &&
+                  availableMoves.map(option => {
+                    const pos = scotlandYardPositions[option.targetNode];
+                    if (!pos) return null;
+                    const isDisambiguating = activeDisambiguation?.targetNode === option.targetNode;
+                    const ticketText = option.ticketTypes
+                      .map(t => TRANSPORT_TICKET_LABELS[t])
+                      .join(', ');
+                    const activate = () => handleTargetClick(option);
+                    return (
+                      <g
+                        key={`move-target-${option.targetNode}`}
+                        transform={`translate(${pos.x}, ${pos.y})`}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Move to station ${option.targetNode} by ${ticketText}`}
+                        className="cursor-pointer focus:outline-none"
+                        onClick={activate}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            activate();
+                          }
+                        }}
+                      >
+                        <circle r="22" fill="transparent" />
+                        <circle
+                          r="18"
+                          fill="none"
+                          stroke={isDisambiguating ? '#fbbf24' : '#22c55e'}
+                          strokeWidth="4"
+                          strokeDasharray="6 3"
+                          pointerEvents="none"
+                        />
+                      </g>
+                    );
+                  })}
               </svg>
             </TransformComponent>
+            {activeDisambiguation && onMove && (
+              <div
+                role="dialog"
+                aria-label={`Choose transport to station ${activeDisambiguation.targetNode}`}
+                className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 bg-gray-900/95 backdrop-blur border border-emerald-500/60 rounded-xl p-3 shadow-2xl flex flex-col gap-2 min-w-[260px]"
+              >
+                <div className="text-xs font-bold uppercase tracking-wider text-gray-300">
+                  Station {activeDisambiguation.targetNode}: choose transport
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {activeDisambiguation.ticketTypes.map(ticketType => (
+                    <button
+                      key={ticketType}
+                      type="button"
+                      onClick={() =>
+                        handleChooseTransport(activeDisambiguation.targetNode, ticketType)
+                      }
+                      aria-label={`Move to station ${activeDisambiguation.targetNode} by ${ticketType}`}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white text-sm font-bold"
+                    >
+                      {TRANSPORT_TICKET_LABELS[ticketType]}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setDisambiguation(null)}
+                    className="px-3 py-1.5 rounded-lg bg-gray-700 hover:bg-gray-600 text-gray-200 text-sm"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </TransformWrapper>

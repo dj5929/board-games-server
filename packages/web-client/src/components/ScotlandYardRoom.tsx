@@ -1,16 +1,12 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
 import type { ScotlandYardState, TransportType, PlayerRole } from '@packages/scotland-yard-engine';
-import { deduceTicketForMove } from '@packages/scotland-yard-engine';
+import { getReachableMoveOptions } from '../utils/scotlandYardMoves';
 import { ScotlandYardBoard } from './ScotlandYardBoard';
 import { SoundEngine } from '../utils/SoundEngine';
-import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
-import { RoomChat, type ChatMessage } from './RoomChat';
+import { TurnTimer } from './TurnTimer';
 import { RoomInvite } from './RoomInvite';
-import { useToasts } from '../hooks/useToasts';
-import { clearStoredSession } from '../utils/session';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-const WS_URL = API_URL.replace(/^http/, 'ws');
+import { RoomShell } from './RoomShell';
+import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
 
 interface Props {
   roomId: string;
@@ -23,100 +19,88 @@ interface Props {
 
 export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectatorId, roomCode, onLeave }: Props) {
   const [state, setState] = useState<ScotlandYardState | null>(null);
-  const [error, setError] = useState('');
   const [nodeInput, setNodeInput] = useState('');
   const [pendingDoubleMove, setPendingDoubleMove] = useState<{ targetNode: number, ticketType: TransportType } | null>(null);
   const [isDoubleMoveActive, setIsDoubleMoveActive] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState<TransportType | 'auto'>('auto');
   const [gameOver, setGameOver] = useState<{ winner: PlayerRole; reason: string } | null>(null);
-  const [turnTimer, setTurnTimer] = useState<TurnTimerMeta | undefined>(undefined);
-  const [spectatorCount, setSpectatorCount] = useState(0);
   const [skipNotice, setSkipNotice] = useState('');
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [showChat, setShowChat] = useState(false);
-  const [botSeats, setBotSeats] = useState<string[]>([]);
-  const [serverViewerId, setServerViewerId] = useState<string | null>(null);
   const [mrXTurnRevealed, setMrXTurnRevealed] = useState(false);
-  const { toasts, addToast } = useToasts();
   const isSpectator = !!spectatorId;
-  const wsRef = useRef<WebSocket | null>(null);
   const turnKeyRef = useRef('');
-  const localPlayerIdsKey = localPlayerIds.join(',');
-  const stableLocalPlayerIds = useMemo(
-    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
-    [localPlayerIdsKey]
-  );
 
-  useEffect(() => {
-    let isActive = true;
-    const primaryPlayerId = stableLocalPlayerIds[0];
-    const ws = new WebSocket(
-      isSpectator
-        ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
-    );
-    wsRef.current = ws;
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === 'STATE_UPDATE') {
-        if (isActive) {
-          const nextState = data.state as ScotlandYardState;
-          const nextTurnKey = `${nextState.currentTurn}:${nextState.activePlayerId}`;
-          if (turnKeyRef.current !== nextTurnKey) {
-            turnKeyRef.current = nextTurnKey;
-            setMrXTurnRevealed(false);
-          }
-          if (Array.isArray(data.botSeats)) setBotSeats(data.botSeats);
-          if (typeof data.viewerPlayerId === 'string') setServerViewerId(data.viewerPlayerId);
-          setTurnTimer(data.timer);
-          setSpectatorCount(data.spectatorCount ?? 0);
-          setState(nextState);
-        }
-      } else if (data.type === 'ACTION_REJECTED') {
-        addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
-      } else if (data.type === 'EVENTS') {
-        // Handle events like GAME_OVER, PLAYER_MOVED, etc.
-        for (const ev of data.events) {
-          if (ev.type === 'PLAYER_MOVED') {
-             SoundEngine.playTransitSound(ev.payload.ticketType);
-          } else if (ev.type === 'TURN_SKIPPED') {
-             setSkipNotice(`${ev.payload.playerId} ran out of time. Turn passed to ${ev.payload.nextPlayerId}.`);
-             window.setTimeout(() => setSkipNotice(''), 4000);
-} else if (ev.type === 'GAME_OVER') {
+  function handleFrame(data: any, ctx: RoomFrameContext) {
+    if (data.type === 'STATE_UPDATE') {
+      const nextState = data.state as ScotlandYardState;
+      const nextTurnKey = `${nextState.currentTurn}:${nextState.activePlayerId}`;
+      if (turnKeyRef.current !== nextTurnKey) {
+        turnKeyRef.current = nextTurnKey;
+        setMrXTurnRevealed(false);
+      }
+      setState(nextState);
+    } else if (data.type === 'ACTION_REJECTED') {
+      ctx.addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
+    } else if (data.type === 'EVENTS') {
+      // Handle events like GAME_OVER, PLAYER_MOVED, etc.
+      for (const ev of data.events) {
+        if (ev.type === 'PLAYER_MOVED') {
+          SoundEngine.playTransitSound(ev.payload.ticketType);
+        } else if (ev.type === 'TURN_SKIPPED') {
+          setSkipNotice(`${ev.payload.playerId} ran out of time. Turn passed to ${ev.payload.nextPlayerId}.`);
+          window.setTimeout(() => setSkipNotice(''), 4000);
+        } else if (ev.type === 'GAME_OVER') {
           setGameOver({ winner: ev.payload.winner, reason: ev.payload.reason });
           if (ev.payload.winner === 'DETECTIVE') {
-             SoundEngine.playSiren();
+            SoundEngine.playSiren();
           } else {
-             SoundEngine.playVictorySound();
+            SoundEngine.playVictorySound();
           }
-       } else if (ev.type === 'GAME_RESTARTED') {
+        } else if (ev.type === 'GAME_RESTARTED') {
           setGameOver(null);
           setPendingDoubleMove(null);
           setIsDoubleMoveActive(false);
           setNodeInput('');
           setSelectedTicket('auto');
           setSkipNotice('');
-       }
         }
-      } else if (data.type === 'CHAT_HISTORY') {
-        setChatMessages(Array.isArray(data.messages) ? data.messages : []);
-      } else if (data.type === 'CHAT_MESSAGE') {
-        setChatMessages(prev => [...prev, data.message]);
       }
-    };
+    }
+  }
 
-    ws.onclose = (ev) => {
-      if (ev?.code === 1008) clearStoredSession();
-      if (isActive) setError('Connection lost to game room.');
-    };
+  const {
+    reconnecting,
+    connectionError,
+    toasts,
+    addToast,
+    dispatch,
+    sendChat,
+    chatMessages,
+    showChat,
+    setShowChat,
+    turnTimer,
+    spectatorCount,
+    botSeats,
+    serverViewerId,
+    stableLocalPlayerIds,
+  } = useGameRoom({
+    roomId,
+    localPlayerIds,
+    sessionToken,
+    spectatorId,
+    disconnectMessage: 'Connection lost to game room.',
+    onMessage: handleFrame,
+    onReconnect: () => {
+      setPendingDoubleMove(null);
+      setIsDoubleMoveActive(false);
+      setNodeInput('');
+      setSelectedTicket('auto');
+    },
+  });
 
-    return () => {
-      isActive = false;
-      ws.close();
-    };
-  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
-
+  const activePlayer = state?.players.find(p => p.id === state.activePlayerId) ?? null;
+  const isLocalActive = Boolean(
+    !isSpectator && activePlayer && localPlayerIds.includes(activePlayer.id)
+  );
   const humanLocalIds = useMemo(
     () => stableLocalPlayerIds.filter(id => !botSeats.includes(id)),
     [stableLocalPlayerIds, botSeats]
@@ -139,16 +123,30 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
     if (!isHotSeatMultiHuman || !state || state.status !== 'IN_PROGRESS' || !mrXPlayer) return;
     const detectiveSeat = humanLocalIds.find(id => id !== mrXPlayer.id) ?? null;
     const desiredViewer = isMrXTurn && mrXTurnRevealed ? mrXPlayer.id : detectiveSeat;
-    if (desiredViewer && serverViewerId !== desiredViewer && wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: desiredViewer }));
+    if (desiredViewer && serverViewerId !== desiredViewer) {
+      dispatch({ type: 'HOTSEAT_VIEWER', playerId: desiredViewer });
     }
-  }, [isHotSeatMultiHuman, state, mrXPlayer, humanLocalIds, isMrXTurn, mrXTurnRevealed, serverViewerId]);
+  }, [isHotSeatMultiHuman, state, mrXPlayer, humanLocalIds, isMrXTurn, mrXTurnRevealed, serverViewerId, dispatch]);
 
-  const dispatch = (action: any) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(action));
+  const availableMoves = useMemo(() => {
+    if (
+      !state ||
+      state.status !== 'IN_PROGRESS' ||
+      !activePlayer ||
+      !isLocalActive ||
+      showMrXCurtain ||
+      gameOver
+    ) {
+      return [];
     }
-  };
+    return getReachableMoveOptions({
+      state,
+      player: activePlayer,
+      fromNode: pendingDoubleMove ? pendingDoubleMove.targetNode : activePlayer.position,
+      selectedTicket,
+      doubleMoveFirstLeg: pendingDoubleMove,
+    });
+  }, [state, activePlayer, isLocalActive, showMrXCurtain, gameOver, pendingDoubleMove, selectedTicket]);
 
   const handleMoveClick = (node: number, ticketType: TransportType) => {
      if (!state) return;
@@ -176,11 +174,15 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
      }
   };
 
+  const handleBoardMove = (targetNode: number, ticketType: TransportType) => {
+    handleMoveClick(targetNode, ticketType);
+    setNodeInput('');
+    setSelectedTicket('auto');
+  };
+
   const handleNodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!state) return;
-    const activePlayer = state.players.find(p => p.id === state.activePlayerId);
-    const isLocalActive = activePlayer && localPlayerIds.includes(activePlayer.id);
     if (!activePlayer || !isLocalActive) return;
 
     const targetNode = parseInt(nodeInput, 10);
@@ -189,14 +191,13 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
       return;
     }
 
-    const currentNode = pendingDoubleMove ? pendingDoubleMove.targetNode : activePlayer.position;
-    
-    let ticketToUse: TransportType | null = null;
-    if (selectedTicket !== 'auto') {
-      ticketToUse = selectedTicket;
-    } else {
-      ticketToUse = deduceTicketForMove(state, activePlayer, currentNode, targetNode);
-    }
+    const option = availableMoves.find(move => move.targetNode === targetNode);
+    const ticketToUse: TransportType | null =
+      selectedTicket === 'auto'
+        ? option?.ticketTypes[0] ?? null
+        : option?.ticketTypes.includes(selectedTicket)
+          ? selectedTicket
+          : null;
 
     if (!ticketToUse) {
       addToast(`Invalid move: Cannot reach node ${targetNode} with the selected ticket, node is occupied, or insufficient tickets.`);
@@ -213,44 +214,41 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
     setPendingDoubleMove(null);
   };
 
-  const handleSendChat = (text: string) => {
-    wsRef.current?.send(JSON.stringify({ type: 'CHAT', text }));
-  };
-
   const handleRematch = () => {
     dispatch({ type: 'RESTART_GAME', playerId: localPlayerIds[0] });
   };
 
-  if (error) {
+  if (connectionError) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 text-center">
-        <h2 className="text-2xl text-red-500 font-bold">{error}</h2>
+        <h2 className="text-2xl text-red-500 font-bold">{connectionError}</h2>
         <button onClick={onLeave} className="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded">Back to Lobby</button>
       </div>
     );
   }
 
-  const toastOverlay = (
-    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
-      {toasts.map(t => (
-        <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
-          {t.msg}
-        </div>
-      ))}
-    </div>
-  );
-
   if (!state) {
     return (
-      <>
-        <div className="text-xl text-gray-400 animate-pulse">Loading Scotland Yard...</div>
-        {toastOverlay}
-      </>
+      <RoomShell
+        reconnecting={reconnecting}
+        toasts={toasts}
+        eventLog={[]}
+        showEventLog={false}
+        onCloseEventLog={() => {}}
+        showChat={false}
+        chatMessages={chatMessages}
+        onSendChat={sendChat}
+        onCloseChat={() => setShowChat(false)}
+        localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
+        localSenderRole={isSpectator ? 'spectator' : 'player'}
+      >
+        <div className="text-xl text-gray-400 animate-pulse">
+          {reconnecting ? 'Reconnecting...' : 'Loading Scotland Yard...'}
+        </div>
+      </RoomShell>
     );
   }
 
-  const activePlayer = state.players.find(p => p.id === state.activePlayerId);
-  const isLocalActive = activePlayer && localPlayerIds.includes(activePlayer.id);
   const effectiveGameOver = gameOver ?? (
     state.status === 'FINISHED' && state.winner
       ? { winner: state.winner, reason: state.winner === 'MR_X' ? 'Mr. X wins!' : 'Detectives win!' }
@@ -258,7 +256,19 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
   );
 
   return (
-    <>
+    <RoomShell
+      reconnecting={reconnecting}
+      toasts={toasts}
+      eventLog={[]}
+      showEventLog={false}
+      onCloseEventLog={() => {}}
+      showChat={showChat}
+      chatMessages={chatMessages}
+      onSendChat={sendChat}
+      onCloseChat={() => setShowChat(false)}
+      localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
+      localSenderRole={isSpectator ? 'spectator' : 'player'}
+    >
       <div className="w-full max-w-[95vw] lg:h-[calc(100dvh-1.5rem)] flex flex-col lg:flex-row gap-4 lg:overflow-hidden relative">
       {/* Sidebar: Turn info & Tickets */}
       <div className="w-full lg:w-96 lg:min-w-96 shrink-0 bg-gray-800 rounded-2xl p-4 flex flex-col shadow-xl border border-gray-700 overflow-y-auto">
@@ -437,6 +447,10 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
             state={state} 
             localPlayerIds={localPlayerIds}
             hideMrX={showMrXCurtain}
+            availableMoves={availableMoves}
+            onMove={handleBoardMove}
+            originNode={activePlayer?.position ?? null}
+            waypointNode={pendingDoubleMove?.targetNode ?? null}
          />
          {showMrXCurtain && (
            <div className="absolute inset-0 z-30 bg-gray-950/95 backdrop-blur-md rounded-2xl border-2 border-amber-500/70 flex flex-col items-center justify-center p-8 text-center gap-4">
@@ -460,16 +474,6 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
          )}
       </div>
       </div>
-
-      {showChat && (
-        <RoomChat
-          messages={chatMessages}
-          onSend={handleSendChat}
-          onClose={() => setShowChat(false)}
-          localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
-          localSenderRole={isSpectator ? 'spectator' : 'player'}
-        />
-      )}
 
       {effectiveGameOver && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
@@ -498,7 +502,6 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
           </div>
         </div>
       )}
-      {toastOverlay}
-    </>
+    </RoomShell>
   );
 }

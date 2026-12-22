@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { RoomManager } from '../src/RoomManager';
-import { Room } from '../src/Room';
+import { Room, ROOM_SNAPSHOT_SCHEMA_VERSION } from '../src/Room';
 import { RedisStore, redisReplacer } from '../src/RedisStore';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
@@ -345,5 +345,88 @@ describe('RoomManager', () => {
     expect((room.getState() as any).pendingDiscards.p2).toBeUndefined();
     logSpy.mockRestore();
     manager.stopCleanup();
+  });
+
+  it('discards snapshots with an incompatible schemaVersion and deletes the key (Rule 16)', async () => {
+    const logs: string[] = [];
+    const manager = new RoomManager();
+    manager.setLogger({ log: (msg: string) => logs.push(msg) });
+    manager.setPubSubLogger({ log: () => {} });
+    makeRoom('schema-bad');
+    const raw = JSON.parse((await RedisStore.get('room:schema-bad'))!);
+    await RedisStore.set('room:schema-bad', JSON.stringify({ ...raw, schemaVersion: 999 }, redisReplacer));
+
+    await manager.initFromRedis({ monopoly: MonopolyEngine } as any);
+
+    expect(manager.getRoom('schema-bad')).toBeUndefined();
+    expect(await RedisStore.get('room:schema-bad')).toBeNull();
+    expect(logs.some(l => l.includes('Discarding incompatible room snapshot'))).toBe(true);
+    manager.stopCleanup();
+  });
+
+  it('migrates unversioned legacy snapshots, fills missing fields and persists schemaVersion (Rule 16)', async () => {
+    const logs: string[] = [];
+    const manager = new RoomManager();
+    manager.setLogger({ log: (msg: string) => logs.push(msg) });
+    manager.setPubSubLogger({ log: () => {} });
+    makeRoom('legacy-schema');
+    const raw = JSON.parse((await RedisStore.get('room:legacy-schema'))!);
+    delete raw.schemaVersion;
+    delete raw.roomCode;
+    delete raw.sessionTokens;
+    await RedisStore.set('room:legacy-schema', JSON.stringify(raw, redisReplacer));
+
+    await manager.initFromRedis({ monopoly: MonopolyEngine } as any);
+
+    const restored = manager.getRoom('legacy-schema');
+    expect(restored).toBeDefined();
+    expect(restored!.roomCode).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
+    expect(restored!.sessionTokens.size).toBe(0);
+    expect(logs.some(l => l.includes('Migrated legacy room snapshot'))).toBe(true);
+    const stored = JSON.parse((await RedisStore.get('room:legacy-schema'))!);
+    expect(stored.schemaVersion).toBe(ROOM_SNAPSHOT_SCHEMA_VERSION);
+    expect(stored.roomCode).toBe(restored!.roomCode);
+
+    manager.removeRoom('legacy-schema');
+    manager.stopCleanup();
+    await RedisStore.del('room:legacy-schema');
+  });
+
+  it('restores initialSeed, stateVersion and repro actions from a snapshot (Rules 15, 26)', async () => {
+    const room = new Room('seeded-restore', 'monopoly', MonopolyEngine as any, { next: () => 0.5 }, ['p1', 'p2'], undefined, {
+      seed: 99,
+    });
+    room.dispatch({ type: 'ROLL_DICE', playerId: 'p1' } as any);
+    await room.flushState();
+
+    const manager = new RoomManager();
+    manager.setPubSubLogger({ log: () => {} });
+    await manager.initFromRedis({ monopoly: MonopolyEngine } as any);
+    const restored = manager.getRoom('seeded-restore')!;
+    expect(restored).toBeDefined();
+    expect(restored.getStateVersion()).toBe(room.getStateVersion());
+    expect(restored.getReproInfo().initialSeed).toBe(99);
+    expect(restored.getReproInfo().lastNActions).toHaveLength(1);
+    manager.stopCleanup();
+    await RedisStore.del('room:seeded-restore');
+  });
+
+  it('destroy flushes pending writes, closes connections, stops cleanup and disconnects Pub/Sub (Rule 17)', async () => {
+    const manager = new RoomManager();
+    manager.setPubSubLogger({ log: () => {} });
+    const room = makeRoom('destroy-room');
+    manager.createRoom(room);
+    const close = vi.fn();
+    room.addConnection('p1', { send: vi.fn(), close });
+    const setSpy = vi.spyOn(RedisStore, 'set').mockResolvedValue(undefined);
+
+    await manager.destroy();
+
+    expect(close).toHaveBeenCalled();
+    expect(setSpy).toHaveBeenCalled();
+    expect(manager.roomCount).toBe(0);
+    expect((manager as any).cleanupTimer).toBeNull();
+    setSpy.mockRestore();
+    await RedisStore.del('room:destroy-room');
   });
 });

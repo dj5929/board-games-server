@@ -1,5 +1,5 @@
-import { Room, generateRoomCode } from './Room';
-import { GAME_CONFIGS, IGameEngine, IGameState, IPlayerAction, IGameEvent, IRandomProvider, type GameType } from '@packages/engine-core';
+import { Room, generateRoomCode, ROOM_SNAPSHOT_SCHEMA_VERSION } from './Room';
+import { GAME_CONFIGS, IGameEngine, IGameState, IPlayerAction, IGameEvent, IRandomProvider, createSeededRandom, type GameType } from '@packages/engine-core';
 import { RedisStore, redisReviver } from './RedisStore';
 import { PubSubManager } from './PubSubManager';
 import { resolveTimeoutTargets, type GenericRoomState } from './gameAdapters';
@@ -14,6 +14,36 @@ const CLEANUP_INTERVAL_MS = 5 * 60 * 1000; // Check every 5 minutes
 const MAX_ROOMS = 10000;
 
 type Logger = Pick<typeof console, 'log'>;
+
+/**
+ * Normalize a persisted room snapshot to the current schema version. Returns
+ * null when the snapshot is structurally invalid or from an incompatible
+ * future/unknown schema so callers can cleanly discard it (Architecture Rule 16).
+ * Unversioned snapshots (pre-schema-version) and explicit v0 snapshots are
+ * migrated forward by filling in defaults for fields added since.
+ */
+export function migrateRoomSnapshot(data: unknown): Record<string, any> | null {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const snapshot = data as Record<string, any>;
+  if (typeof snapshot.id !== 'string' || snapshot.id.length === 0) return null;
+  if (typeof snapshot.gameType !== 'string' || snapshot.gameType.length === 0) return null;
+  if (!snapshot.state || typeof snapshot.state !== 'object') return null;
+
+  const version = snapshot.schemaVersion;
+  const isLegacy = version === undefined || version === 0;
+  if (!isLegacy && version !== ROOM_SNAPSHOT_SCHEMA_VERSION) {
+    return null;
+  }
+
+  return {
+    ...snapshot,
+    schemaVersion: ROOM_SNAPSHOT_SCHEMA_VERSION,
+    sessionTokens: Array.isArray(snapshot.sessionTokens) ? snapshot.sessionTokens : [],
+    tokenIssuedAt: Array.isArray(snapshot.tokenIssuedAt) ? snapshot.tokenIssuedAt : [],
+    disconnectedAt: Array.isArray(snapshot.disconnectedAt) ? snapshot.disconnectedAt : [],
+    botSeats: Array.isArray(snapshot.botSeats) ? snapshot.botSeats : [],
+  };
+}
 
 /** A single row of the public room browser (`GET /rooms`). */
 export interface RoomDirectoryEntry {
@@ -163,6 +193,30 @@ export class RoomManager {
     RedisStore.del(`room:${id}`).catch(err => this.logger.log(`Redis del error: ${err}`));
   }
 
+  /**
+   * Gracefully tear down the manager (Rule 17): stop the cleanup sweep, close
+   * every room's connections/turn timers, flush pending snapshot writes, and
+   * disconnect Pub/Sub clients.
+   */
+  public async destroy(): Promise<void> {
+    this.stopCleanup();
+    this.onBotActivity = null;
+    const rooms = Array.from(this.rooms.values());
+    this.rooms.clear();
+    this.codeToRoom.clear();
+    this.botRoomSet.clear();
+    await Promise.allSettled(
+      rooms.map(async (room) => {
+        if (typeof room.setOnBotStateChanged === 'function') {
+          room.setOnBotStateChanged(null);
+        }
+        room.closeAllConnections();
+        await room.flushState();
+      })
+    );
+    await this.pubsub.destroy();
+  }
+
   public async initFromRedis(
     engines: Record<string, IGameEngine<IGameState, IPlayerAction, IGameEvent>>,
     rng: IRandomProvider = defaultRandomProvider
@@ -182,14 +236,32 @@ export class RoomManager {
         })
       );
       settled.forEach((res, idx) => {
+        const key = batch[idx]!;
         if (res.status === 'fulfilled' && res.value.dataStr) {
           try {
-            results.push({ key: batch[idx]!, data: JSON.parse(res.value.dataStr, redisReviver) });
+            results.push({ key, data: JSON.parse(res.value.dataStr, redisReviver) });
           } catch (e) {
-            this.logger.log(`[RoomManager] Failed to parse room ${batch[idx]}: ${e}`);
+            this.logger.log(`[RoomManager] Failed to parse room ${key}: ${e}`);
           }
         }
       });
+    }
+
+    // Schema gate (Rule 16): migrate legacy snapshots or discard incompatible
+    // ones before constructing rooms, so rolling deploys never rehydrate a
+    // mismatched state shape. Structurally invalid snapshots are dropped too.
+    const compatible: Array<{ key: string; data: Record<string, any>; wasLegacy: boolean }> = [];
+    for (const { key, data } of results) {
+      const rawVersion = data && typeof data === 'object' ? (data as any).schemaVersion : undefined;
+      const migrated = migrateRoomSnapshot(data);
+      if (!migrated) {
+        this.logger.log(
+          `[RoomManager] Discarding incompatible room snapshot ${key} (schemaVersion=${String(rawVersion)}, expected ${ROOM_SNAPSHOT_SCHEMA_VERSION})`
+        );
+        void RedisStore.del(key).catch(() => {});
+        continue;
+      }
+      compatible.push({ key, data: migrated, wasLegacy: rawVersion === undefined || rawVersion === 0 });
     }
 
     // Build all rooms in parallel; the constructor no longer writes the snapshot
@@ -201,7 +273,7 @@ export class RoomManager {
       Array.from(this.codeToRoom.keys()).map((c) => c.trim().toUpperCase())
     );
     const built = await Promise.allSettled(
-      results.map(async ({ data }) => {
+      compatible.map(async ({ key, data, wasLegacy }) => {
         const engine = engines[data.gameType];
         if (!engine) return null;
         let roomCode = data.roomCode;
@@ -215,20 +287,27 @@ export class RoomManager {
           } while (usedCodes.has(roomCode));
           usedCodes.add(roomCode);
         }
-        const room = new Room(data.id, data.gameType, engine, rng, [], data.state, {
+        const hasStoredSeed = typeof data.initialSeed === 'number' && Number.isFinite(data.initialSeed);
+        const roomRng = hasStoredSeed ? createSeededRandom(data.initialSeed) : rng;
+        const room = new Room(data.id, data.gameType, engine, roomRng, [], data.state, {
           isHotSeat: data.isHotSeat === true,
           ownerPlayerId: data.ownerPlayerId ?? null,
           turnTimeLimitMs: data.turnTimeLimitMs ?? 0,
           botSeats: data.botSeats ?? [],
           isPublic: data.isPublic === true,
-          roomCode
+          roomCode,
+          seed: hasStoredSeed ? data.initialSeed : undefined,
         });
         room.loadState(data);
         room.setPubSub(this.pubsub);
-        if (!data.roomCode) {
-          // The fresh code lives only in memory so far; write it back now so it
-          // survives a crash before the room's next state mutation.
+        if (!data.roomCode || wasLegacy) {
+          // Persist migrated fields (fresh invite code / schemaVersion) so a
+          // crash before the room's next state mutation keeps the migrated
+          // snapshot instead of re-running migration from stale data.
           room.saveState();
+        }
+        if (wasLegacy) {
+          this.logger.log(`[RoomManager] Migrated legacy room snapshot ${key} to schema v${ROOM_SNAPSHOT_SCHEMA_VERSION}`);
         }
         return room;
       })

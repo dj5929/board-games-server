@@ -22,7 +22,36 @@ Single source of truth for resolved QA-tracked defects (`BUG-001`–`BUG-011`), 
 
 ---
 
-## Phase 42 — Post-Scan & Lifecycle Hardening
+## Phase 43 - Architectural Rules Hardening & Shared Room Shell (Rules 12-27)
+
+- **Dispatch Atomicity, Versioning & Repro Buffer (`Room.ts`, `schemas.ts`, `PubSubManager.ts`, `engine-core/src/utils.ts`):**
+  - `Room.dispatch()` now guards synchronous re-entrancy with a queue (nested dispatch from bot/listener callbacks runs only after the in-flight transition commits) (Rule 14).
+  - Added monotonic `stateVersion` (starting at `0`) incremented on accepted transitions, emitted on `STATE_UPDATE`, and synchronized through Pub/Sub. Optional inbound `expectedVersion` / `clientSeq` (validated via `dispatchOptionsSchema`, first `clientSeq: 0` accepted using a `-1` baseline) reject stale/duplicate actions with `ACTION_REJECTED { code: 'STALE_VERSION' }` (Rule 15).
+  - Added `createSeededRandom` in `engine-core`; rooms retain `initialSeed` and a bounded `reproActions` ring buffer (`MAX_REPRO_ACTIONS = 50`) available via `Room.getReproInfo()` and persisted in snapshots (Rule 26).
+  - Added `Room.flushState()` / `pendingWrites` so shutdown awaits coalesced snapshot writes.
+- **Snapshot Schema Migration (`Room.ts`, `RoomManager.ts`):**
+  - Snapshots now carry `schemaVersion = 1` (`ROOM_SNAPSHOT_SCHEMA_VERSION`). `migrateRoomSnapshot()` migrates legacy unversioned/`0` snapshots forward, backfills missing fields, and re-persists; defined incompatible versions are logged, deleted from Redis, and skipped instead of rehydrated (Rule 16). Restored rooms seed per-room RNG deterministically and restore `stateVersion` / repro fields.
+  - `RoomManager.destroy()` closes connections/turn timers, flushes pending writes, and detaches Pub/Sub subscriptions.
+- **Health, Startup & Shutdown (`server.ts`, `RedisStore.ts`):**
+  - Added `/healthz` and `/readyz` (Redis `PING` when `REDIS_URL` is configured, `503` on failure; both exempt from rate limiting) and `buildApp(logger, { rateLimitMax })` test override (Rule 18).
+  - Production boot with `REDIS_URL` now waits for Redis via bounded retries (`waitForRedisReady()`: 5 attempts, 2s per-ping timeout, 1s delay) and exits `1` when unreachable (Rule 20). Added `RedisStore.ping()` / `disconnect()`.
+  - `SIGTERM`/`SIGINT` trigger exported `shutdown()`: stop `BotController`, close Fastify HTTP/WS, destroy rooms (flush snapshots), disconnect Redis (Rule 17).
+- **WebSocket Hardening & Machine Error Codes (`server.ts`, `errorCodes.ts`):**
+  - Configured `@fastify/websocket` `maxPayload = 64 KB` (oversized frames close `1009`) and upgrade-time `verifyClient` Origin validation (`isWsOriginAllowed`: absent `Origin` allowed for non-browser clients, present origins must match `CORS_ORIGIN` or `*`, otherwise `403`) (Rule 21).
+  - Added `ErrorCodes` union (`INVALID_ACTION`, `NOT_YOUR_TURN`, `INVALID_SCHEMA`, `RATE_LIMITED`, `STALE_VERSION`, `ROOM_FULL`, etc.) and paired `code` with the existing human-readable `error` string on `ACTION_REJECTED` and `ERROR` frames, including `classifyActionError()` for engine rejections (Rule 25).
+- **Dependency & Toolchain Alignment:** Removed unused `zod` from `engine-core`, `monopoly-engine`, `catan-engine`, and `scotland-yard-engine` package manifests; aligned web-client `@types/node` (`^26.2.0`) and `oxlint` (`^1.80.0`) with the root workspace; unified TypeScript across backend/engines and web-client on `typescript@~6.0.3` (sync lockfile via `npm install`), migrating backend `tsconfig` from deprecated `module`/`moduleResolution: node10` and `baseUrl` to `module`/`moduleResolution: node16` and removing unused `baseUrl` from package tsconfigs.
+- **Shared Web Client Shell (`useGameRoom.ts`, `RoomShell.tsx`, all 7 `*Room.tsx`):**
+  - Extracted shared WebSocket lifecycle, chat, toast, metadata, and event-log state into `useGameRoom`, and shared chrome into `<RoomShell>` across Monopoly, Catan, Scotland Yard, Night of the Ninja, Cluedo, Ticket to Ride, and Splendor while preserving per-game layouts, hot-seat handoff, toast tones/positions, event-log headings/counters, and `ui-tests/` selectors (Rule 13).
+  - Added bounded exponential-backoff auto-reconnect for unexpected drops (typically `1006`; `MAX_RECONNECT_ATTEMPTS = 5`, 500ms base delay, 8s cap) with a non-destructive `"Reconnecting..."` banner, wholesale fresh `STATE_UPDATE` replacement, and `onReconnect` local-action-lock reset. `1008` clears stored session and stops; `1000`/`1001` close without retry (Rule 27).
+  - Night of the Ninja and Scotland Yard `!state` loading branches render inside `<RoomShell>` so early `ACTION_REJECTED` toasts remain visible.
+- **Interactive Scotland Yard Board (`ScotlandYardBoard.tsx`, `ScotlandYardRoom.tsx`, `scotlandYardMoves.ts`):**
+  - Added `getReachableMoveOptions()` mirroring engine legality (selected ticket, secret routes for Mr. X, detective occupancy, ticket counts, and DOUBLE_MOVE same-ticket `>= 2` rule for the second leg).
+  - Board highlights clickable reachable stations, dispatches single-transport destinations immediately, opens an accessible `role="dialog"` transport chooser for multi-ticket destinations, and renders origin/waypoint markers. Two-click `DOUBLE_MOVE` routing now works from the board; node-number input remains supported. Options are suppressed for spectators, inactive local seats, privacy-curtain views, and finished games.
+- **Regression Tests:** Added `packages/server/test/qa-lifecycle.test.ts` (3), expanded `Room.test.ts` / `RoomManager.test.ts` / `qa-http-ws.test.ts` (Rules 14-18, 20, 21, 25, 26), and added web-client coverage for `useGameRoom` reconnect contracts (6), Scotland Yard move legality (6), `ScotlandYardBoard` interactions (4), and board-driven `ScotlandYardRoom` moves (3). Full suite: **82 files / 920 tests passing**; typecheck, root + client lint (0 errors/warnings), and server/client builds green.
+
+---
+
+## Phase 42 - Post-Scan & Lifecycle Hardening
 
 - **Audit Remediation (`CatanEngine`, `server.ts`, `web-client`):**
   - **CatanEngine:** Added `turnPhase === 'MAIN_TURN'` guards in `reduce()` for `BUY_DEV_CARD` and `PLAY_KNIGHT` to match `isValidAction()`.

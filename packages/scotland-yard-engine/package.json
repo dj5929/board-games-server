@@ -6,7 +6,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@packages/engine-core": "*",
-    "zod": "^4.5.4"
+    "@packages/engine-core": "*"
   }
 }

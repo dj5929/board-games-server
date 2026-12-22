@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { Room, SPECTATOR_PLAYER_ID, createChatMessage, MAX_CHAT_LENGTH, MAX_CHAT_HISTORY, generateRoomCode, ROOM_CODE_LENGTH } from '../src/Room';
+import { Room, SPECTATOR_PLAYER_ID, createChatMessage, MAX_CHAT_LENGTH, MAX_CHAT_HISTORY, generateRoomCode, ROOM_CODE_LENGTH, MAX_REPRO_ACTIONS, ROOM_SNAPSHOT_SCHEMA_VERSION } from '../src/Room';
 import { RedisStore } from '../src/RedisStore';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
@@ -951,6 +951,103 @@ describe('Room', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('reliability contracts (Rules 14, 15, 26)', () => {
+    const counterEngine = {
+      getInitialState(players: readonly any[]) {
+        return { status: 'IN_PROGRESS', players, count: 0 };
+      },
+      isValidAction() {
+        return true;
+      },
+      reduce(state: any, action: any) {
+        return {
+          success: true,
+          data: {
+            nextState: { ...state, count: state.count + 1, lastTag: action.tag },
+            events: [],
+          },
+        };
+      },
+    } as any;
+
+    it('queues a synchronous re-entrant dispatch instead of interleaving state swaps (Rule 14)', () => {
+      const room = new Room('reenter', 'counter', counterEngine, { next: () => 0.5 }, ['p1', 'p2'], undefined, {
+        botSeats: ['p2'],
+      });
+      let nested = false;
+      room.setOnBotStateChanged(() => {
+        if (!nested) {
+          nested = true;
+          room.dispatch({ type: 'INC', playerId: 'p1', tag: 'nested' } as any);
+        }
+      });
+
+      room.dispatch({ type: 'INC', playerId: 'p1', tag: 'outer' } as any);
+
+      expect((room.getState() as any).count).toBe(2);
+      expect(room.getStateVersion()).toBe(2);
+      expect(room.getReproInfo().lastNActions.map((a: any) => a.tag)).toEqual(['outer', 'nested']);
+      room.closeAllConnections();
+    });
+
+    it('increments stateVersion in STATE_UPDATE and rejects stale expectedVersion/clientSeq (Rule 15)', () => {
+      const room = new Room('versioned', 'counter', counterEngine, { next: () => 0.5 }, ['p1', 'p2']);
+      const send = vi.fn();
+      room.addConnection('p1', { send });
+      send.mockClear();
+
+      room.dispatch({ type: 'INC', playerId: 'p1' } as any);
+      expect(room.getStateVersion()).toBe(1);
+      const stateFrame = JSON.parse(send.mock.calls.at(-1)![0] as string);
+      expect(stateFrame.type).toBe('STATE_UPDATE');
+      expect(stateFrame.stateVersion).toBe(1);
+
+      send.mockClear();
+      room.dispatch({ type: 'INC', playerId: 'p1' } as any, { expectedVersion: 0 });
+      expect(room.getStateVersion()).toBe(1);
+      expect((room.getState() as any).count).toBe(1);
+      expect(JSON.parse(send.mock.calls.at(-1)![0]!)).toMatchObject({
+        type: 'ACTION_REJECTED',
+        code: 'STALE_VERSION',
+      });
+
+      send.mockClear();
+      room.dispatch({ type: 'INC', playerId: 'p1' } as any, { clientSeq: 7 });
+      expect(room.getStateVersion()).toBe(2);
+      room.dispatch({ type: 'INC', playerId: 'p1' } as any, { clientSeq: 7 });
+      expect(room.getStateVersion()).toBe(2);
+      expect(JSON.parse(send.mock.calls.at(-1)![0]!)).toMatchObject({
+        type: 'ACTION_REJECTED',
+        code: 'STALE_VERSION',
+      });
+      room.closeAllConnections();
+    });
+
+    it('retains a bounded repro ring buffer with the initial seed in memory and snapshots (Rule 26)', async () => {
+      const room = new Room('repro-buffer', 'counter', counterEngine, { next: () => 0.5 }, ['p1', 'p2'], undefined, {
+        seed: 4242,
+      });
+      for (let i = 0; i < MAX_REPRO_ACTIONS + 5; i++) {
+        room.dispatch({ type: 'INC', playerId: 'p1', tag: `a-${i}` } as any);
+      }
+      const info = room.getReproInfo();
+      expect(info.initialSeed).toBe(4242);
+      expect(info.stateVersion).toBe(MAX_REPRO_ACTIONS + 5);
+      expect(info.lastNActions).toHaveLength(MAX_REPRO_ACTIONS);
+      expect((info.lastNActions[0] as any).tag).toBe('a-5');
+      expect((info.lastNActions.at(-1) as any).tag).toBe(`a-${MAX_REPRO_ACTIONS + 4}`);
+
+      await room.flushState();
+      const snapshot = JSON.parse((await RedisStore.get('room:repro-buffer'))!);
+      expect(snapshot.schemaVersion).toBe(ROOM_SNAPSHOT_SCHEMA_VERSION);
+      expect(snapshot.stateVersion).toBe(MAX_REPRO_ACTIONS + 5);
+      expect(snapshot.initialSeed).toBe(4242);
+      expect(snapshot.reproActions).toHaveLength(MAX_REPRO_ACTIONS);
+      await RedisStore.del('room:repro-buffer');
+      room.closeAllConnections();
     });
   });
 });

@@ -251,6 +251,11 @@ export const splendorActionSchema = z.discriminatedUnion('type', [
   z.object({ ...baseAction, type: z.literal('RESTART_GAME') }),
 ]);
 
+export const dispatchOptionsSchema = z.object({
+  expectedVersion: z.number().int().nonnegative().optional(),
+  clientSeq: z.number().int().nonnegative().optional(),
+}).passthrough();
+
 export const actionSchemaByGame: Record<GameType, z.ZodType> = {
   'monopoly': monopolyActionSchema,
   'catan': catanActionSchema,

@@ -303,6 +303,7 @@ describe('QA: Room projection and connection lifecycle', () => {
     expect(JSON.parse(p2Send.mock.calls.at(-1)![0] as string)).toEqual({
       type: 'ACTION_REJECTED',
       error: 'INVALID_ACTION',
+      code: 'INVALID_ACTION',
     });
 
     // Hot-seat p2 has no socket: rejection falls back to the owner (p1).

@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playerId } from '@packages/engine-core';
-import { clearStoredSession } from '../utils/session';
 import {
   areCitiesConnected,
   canClaimRoute,
@@ -19,15 +18,12 @@ import {
   type TrainColor
 } from '@packages/ticket-to-ride-engine';
 import { TicketToRideBoard } from './TicketToRideBoard';
-import { RoomChat, type ChatMessage } from './RoomChat';
 import { RoomInvite } from './RoomInvite';
 import { RulebookModal } from './RulebookModal';
-import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
-import { useToasts } from '../hooks/useToasts';
+import { TurnTimer } from './TurnTimer';
+import { RoomShell } from './RoomShell';
+import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
 import { SoundEngine } from '../utils/SoundEngine';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-const WS_URL = API_URL.replace(/^http/, 'ws');
 
 interface Props {
   roomId: string;
@@ -36,12 +32,6 @@ interface Props {
   spectatorId?: string;
   roomCode?: string;
   onLeave: () => void;
-}
-
-interface EventLogEntry {
-  id: string;
-  time: string;
-  msg: string;
 }
 
 const PLAYER_BADGE: Record<string, string> = {
@@ -111,15 +101,7 @@ export function TicketToRideRoom({
 }: Props) {
   const [state, setState] = useState<TicketToRideState | null>(null);
   const [error, setError] = useState('');
-  const [eventLog, setEventLog] = useState<EventLogEntry[]>([]);
-  const [showEventLog, setShowEventLog] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [showChat, setShowChat] = useState(false);
   const [showRules, setShowRules] = useState(false);
-  const [turnTimer, setTurnTimer] = useState<TurnTimerMeta | undefined>(undefined);
-  const [spectatorCount, setSpectatorCount] = useState(0);
-  const [botSeats, setBotSeats] = useState<string[]>([]);
-  const [serverViewerId, setServerViewerId] = useState<string | null>(null);
   const [revealedSeat, setRevealedSeat] = useState<string | null>(null);
 
   const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
@@ -128,79 +110,68 @@ export function TicketToRideRoom({
   const [claimLocos, setClaimLocos] = useState<number>(0);
   const [hoveredTicketId, setHoveredTicketId] = useState<string | null>(null);
 
-  const { toasts, addToast } = useToasts();
   const isSpectator = Boolean(spectatorId);
-  const wsRef = useRef<WebSocket | null>(null);
   const stepKeyRef = useRef('');
-  const localPlayerIdsKey = localPlayerIds.join(',');
-  const stableLocalPlayerIds = useMemo(
-    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
-    [localPlayerIdsKey]
-  );
 
-  useEffect(() => {
-    let isActive = true;
-    const query = spectatorId
-      ? `spectatorId=${encodeURIComponent(spectatorId)}&token=${encodeURIComponent(sessionToken)}`
-      : `playerId=${encodeURIComponent(stableLocalPlayerIds[0] || '')}&token=${encodeURIComponent(sessionToken)}`;
-    const ws = new WebSocket(`${WS_URL}/rooms/${roomId}/ws?${query}`);
-    wsRef.current = ws;
-
-    ws.onmessage = event => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'STATE_UPDATE') {
-          const nextState = msg.state as TicketToRideState;
-          const nextKey = `${nextState.phase}:${nextState.turnSubPhase}:${nextState.turnNumber}:${nextState.activePlayerId ?? ''}:${nextState.pendingPlayers.join(',')}`;
-          if (stepKeyRef.current !== nextKey) {
-            stepKeyRef.current = nextKey;
-            setSelectedRoute(null);
-            setSelectedTicketIds([]);
-            setRevealedSeat(null);
-          }
-          setState(nextState);
-          if (msg.timer) setTurnTimer(msg.timer);
-          if (typeof msg.spectatorCount === 'number') setSpectatorCount(msg.spectatorCount);
-          if (Array.isArray(msg.botSeats)) setBotSeats(msg.botSeats);
-          if (typeof msg.viewerPlayerId === 'string') setServerViewerId(msg.viewerPlayerId);
-          setError('');
-        } else if (msg.type === 'EVENTS' && Array.isArray(msg.events)) {
-          const timeStr = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          const nextEntries: EventLogEntry[] = [];
-          for (const ev of msg.events as TicketToRideEvent[]) {
-            const text = formatEventMessage(ev);
-            nextEntries.push({ id: `${Date.now()}-${Math.random()}`, time: timeStr, msg: text });
-            if (ev.type === 'GAME_OVER') {
-              SoundEngine.playVictorySound();
-              addToast(text);
-            } else if (ev.type === 'FINAL_ROUND_TRIGGERED' || ev.type === 'FACE_UP_WIPED' || ev.type === 'ROUTE_CLAIMED') {
-              addToast(text);
-            }
-          }
-          setEventLog(prev => [...nextEntries.reverse(), ...prev].slice(0, 60));
-        } else if (msg.type === 'CHAT_HISTORY' && Array.isArray(msg.messages)) {
-          setChatMessages(msg.messages);
-        } else if (msg.type === 'CHAT_MESSAGE' && msg.message) {
-          setChatMessages(prev => [...prev, msg.message]);
-        } else if (msg.type === 'ACTION_REJECTED' || msg.type === 'ERROR') {
-          setError(msg.error || 'Action rejected');
-        }
-      } catch {
-        // Ignore malformed frame
+  function handleFrame(msg: any, ctx: RoomFrameContext) {
+    if (msg.type === 'STATE_UPDATE') {
+      const nextState = msg.state as TicketToRideState;
+      const nextKey = `${nextState.phase}:${nextState.turnSubPhase}:${nextState.turnNumber}:${nextState.activePlayerId ?? ''}:${nextState.pendingPlayers.join(',')}`;
+      if (stepKeyRef.current !== nextKey) {
+        stepKeyRef.current = nextKey;
+        setSelectedRoute(null);
+        setSelectedTicketIds([]);
+        setRevealedSeat(null);
       }
-    };
+      setState(nextState);
+      setError('');
+    } else if (msg.type === 'EVENTS' && Array.isArray(msg.events)) {
+      for (const ev of msg.events as TicketToRideEvent[]) {
+        const text = formatEventMessage(ev);
+        ctx.appendEventLog(text);
+        if (ev.type === 'GAME_OVER') {
+          SoundEngine.playVictorySound();
+          ctx.addToast(text);
+        } else if (ev.type === 'FINAL_ROUND_TRIGGERED' || ev.type === 'FACE_UP_WIPED' || ev.type === 'ROUTE_CLAIMED') {
+          ctx.addToast(text);
+        }
+      }
+    } else if (msg.type === 'ACTION_REJECTED' || msg.type === 'ERROR') {
+      setError(msg.error || 'Action rejected');
+    }
+  }
 
-    ws.onclose = (ev) => {
-      if (ev?.code === 1008) clearStoredSession();
-      if (isActive) setError('Connection lost to game room.');
-    };
-
-    return () => {
-      isActive = false;
-      ws.close();
-      wsRef.current = null;
-    };
-  }, [roomId, sessionToken, spectatorId, stableLocalPlayerIds, addToast]);
+  const {
+    reconnecting,
+    connectionError,
+    toasts,
+    eventLog,
+    showEventLog,
+    setShowEventLog,
+    dispatch: sendAction,
+    sendChat,
+    chatMessages,
+    showChat,
+    setShowChat,
+    turnTimer,
+    spectatorCount,
+    botSeats,
+    serverViewerId,
+    stableLocalPlayerIds,
+  } = useGameRoom({
+    roomId,
+    localPlayerIds,
+    sessionToken,
+    spectatorId,
+    disconnectMessage: 'Connection lost to game room.',
+    onMessage: handleFrame,
+    onReconnect: () => {
+      setSelectedRoute(null);
+      setSelectedTicketIds([]);
+      setRevealedSeat(null);
+      setError('');
+    },
+  });
 
   const humanLocalIds = useMemo(
     () => stableLocalPlayerIds.filter(id => !botSeats.includes(id)),
@@ -212,22 +183,8 @@ export function TicketToRideRoom({
   useEffect(() => {
     if (!isHotSeatMultiHuman || !revealedSeat) return;
     if (serverViewerId === revealedSeat) return;
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: revealedSeat }));
-    }
-  }, [isHotSeatMultiHuman, revealedSeat, serverViewerId]);
-
-  const sendAction = (action: Record<string, unknown>) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(action));
-    }
-  };
-
-  const sendChat = (text: string) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'CHAT', text }));
-    }
-  };
+    sendAction({ type: 'HOTSEAT_VIEWER', playerId: revealedSeat });
+  }, [isHotSeatMultiHuman, revealedSeat, serverViewerId, sendAction]);
 
   const viewerId = isSpectator
     ? '__spectator__'
@@ -316,10 +273,10 @@ export function TicketToRideRoom({
   }, [viewerPlayer, hoveredTicketId]);
 
   if (!state) {
-    if (error) {
+    if (error || connectionError) {
       return (
         <div className="flex flex-col items-center justify-center p-8 text-center gap-3">
-          <h2 className="text-xl text-red-400 font-bold">{error}</h2>
+          <h2 className="text-xl text-red-400 font-bold">{error || connectionError}</h2>
           <button onClick={onLeave} className="px-4 py-2 rounded-lg bg-gray-800 text-gray-200 hover:bg-gray-700 text-sm font-semibold">
             Back to Lobby
           </button>
@@ -328,7 +285,7 @@ export function TicketToRideRoom({
     }
     return (
       <div className="flex flex-col items-center justify-center p-8 text-gray-300 gap-3">
-        <div className="animate-pulse text-lg">Connecting to Ticket to Ride...</div>
+        <div className="animate-pulse text-lg">{reconnecting ? 'Reconnecting...' : 'Connecting to Ticket to Ride...'}</div>
         <button onClick={onLeave} className="text-sm text-gray-400 underline">Back to Lobby</button>
       </div>
     );
@@ -361,6 +318,21 @@ export function TicketToRideRoom({
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-4">
+      <RoomShell
+        reconnecting={reconnecting}
+        toasts={toasts}
+        eventLog={eventLog}
+        showEventLog={showEventLog}
+        onCloseEventLog={() => setShowEventLog(false)}
+        eventLogVariant="inline"
+        showChat={showChat}
+        chatMessages={chatMessages}
+        onSendChat={sendChat}
+        onCloseChat={() => setShowChat(false)}
+        localSenderId={spectatorId || viewerPlayer?.id || stableLocalPlayerIds[0] || ''}
+        localSenderRole={isSpectator ? 'spectator' : 'player'}
+        toastTone="emerald"
+      >
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-3 bg-gray-800/90 border border-gray-700 rounded-2xl px-4 py-3 shadow-lg">
         <div className="flex items-center gap-3 flex-wrap">
@@ -419,17 +391,6 @@ export function TicketToRideRoom({
         <div role="alert" className="bg-red-900/70 border border-red-600 text-red-100 px-4 py-2 rounded-xl text-sm flex justify-between items-center">
           <span>{error}</span>
           <button onClick={() => setError('')} className="text-xs underline ml-4">Dismiss</button>
-        </div>
-      )}
-
-      {/* Toasts */}
-      {toasts.length > 0 && (
-        <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-40 flex flex-col gap-2 max-w-sm pointer-events-none">
-          {toasts.map(t => (
-            <div key={t.id} className="bg-gray-900/95 border border-emerald-500/60 text-emerald-100 px-3 py-2 rounded-xl shadow-xl text-xs break-words">
-              {t.msg}
-            </div>
-          ))}
         </div>
       )}
 
@@ -839,33 +800,8 @@ export function TicketToRideRoom({
         </div>
       )}
 
-      {/* Event Log Drawer */}
-      {showEventLog && (
-        <div className="bg-gray-800 border border-gray-700 rounded-2xl p-3 max-h-48 overflow-y-auto text-xs space-y-1">
-          {eventLog.length === 0 ? (
-            <div className="text-gray-500">No events yet.</div>
-          ) : (
-            eventLog.map(entry => (
-              <div key={entry.id} className="text-gray-300">
-                <span className="text-gray-500 mr-2">[{entry.time}]</span>
-                {entry.msg}
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {showChat && (
-        <RoomChat
-          messages={chatMessages}
-          onSend={sendChat}
-          onClose={() => setShowChat(false)}
-          localSenderId={spectatorId || viewerPlayer?.id || stableLocalPlayerIds[0] || ''}
-          localSenderRole={isSpectator ? 'spectator' : 'player'}
-        />
-      )}
-
       {showRules && <RulebookModal game="TICKET_TO_RIDE" onClose={() => setShowRules(false)} />}
+      </RoomShell>
     </div>
   );
 }

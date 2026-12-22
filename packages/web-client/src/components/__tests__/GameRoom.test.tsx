@@ -247,13 +247,23 @@ describe('GameRoom', () => {
     expect(onLeave).toHaveBeenCalledTimes(1);
   });
 
-  it('reports when the server connection is lost', async () => {
+  it('shows the reconnect banner when the server connection drops unexpectedly', async () => {
     const ws = renderRoom();
     act(() => ws.simulateMessage({ type: 'STATE_UPDATE', state: initialState() }));
     await screen.findByText(/p1's Turn/);
 
-    act(() => ws.onclose?.({}));
+    act(() => ws.onclose?.({ code: 1006 }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Reconnecting...');
+  });
+
+  it('does not retry and reports closure on a terminal close code', async () => {
+    const ws = renderRoom();
+    act(() => ws.simulateMessage({ type: 'STATE_UPDATE', state: initialState() }));
+    await screen.findByText(/p1's Turn/);
+
+    act(() => ws.onclose?.({ code: 1000 }));
     expect(await screen.findByText('Connection closed')).toBeInTheDocument();
+    expect(instances).toHaveLength(1);
   });
 
   it('shows a live spectator count from STATE_UPDATE and hides it at zero', async () => {

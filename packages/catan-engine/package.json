@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "main": "src/index.ts",
   "dependencies": {
-    "@packages/engine-core": "*",
-    "zod": "^4.5.4"
+    "@packages/engine-core": "*"
   }
 }

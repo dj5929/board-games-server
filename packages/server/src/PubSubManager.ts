@@ -19,6 +19,8 @@ export interface RoomBroadcastMessage {
   state?: unknown;
   events?: unknown[];
   timer?: { turnStartedAt: number; turnTimeLimitMs: number };
+  /** Monotonic authoritative state version (Rule 15). */
+  stateVersion?: number;
   /** Present on chat-only broadcasts (no state or events are carried). */
   chat?: ChatMessage;
 }

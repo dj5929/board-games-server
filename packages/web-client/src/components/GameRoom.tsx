@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import type { IMonopolyState } from '@packages/monopoly-engine';
 import { BOARD_SPACES } from '@packages/monopoly-engine';
 import { MonopolyBoard } from './MonopolyBoard';
@@ -8,14 +8,10 @@ import { TradeNotification } from './TradeNotification';
 import { SoundEngine } from '../utils/SoundEngine';
 import { Dice3D } from './Dice3D';
 import { RulebookModal } from './RulebookModal';
-import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
-import { RoomChat, type ChatMessage } from './RoomChat';
+import { TurnTimer } from './TurnTimer';
 import { RoomInvite } from './RoomInvite';
-import { useToasts } from '../hooks/useToasts';
-import { clearStoredSession } from '../utils/session';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-const WS_URL = API_URL.replace(/^http/, 'ws');
+import { RoomShell } from './RoomShell';
+import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
 
 interface Props {
   roomId: string;
@@ -26,126 +22,105 @@ interface Props {
   onLeave: () => void;
 }
 
-interface EventLogEntry {
-  id: string;
-  time: string;
-  msg: string;
-}
-
 export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, roomCode, onLeave }: Props) {
   const [state, setState] = useState<IMonopolyState | null>(null);
   const [error, setError] = useState('');
-  const { toasts, addToast } = useToasts();
   const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
   const [drawnCard, setDrawnCard] = useState<{ deck: 'CHANCE' | 'CHEST', text: string } | null>(null);
-  const [eventLog, setEventLog] = useState<EventLogEntry[]>([]);
-  const [showEventLog, setShowEventLog] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [showChat, setShowChat] = useState(false);
   const [showRestartConfirm, setShowRestartConfirm] = useState(false);
   const [showTradeManager, setShowTradeManager] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [diceRoll, setDiceRoll] = useState<{dice1: number, dice2: number} | null>(null);
-  const [turnTimer, setTurnTimer] = useState<TurnTimerMeta | undefined>(undefined);
-  const [spectatorCount, setSpectatorCount] = useState(0);
   const isSpectator = !!spectatorId;
-  const wsRef = useRef<WebSocket | null>(null);
-  const localPlayerIdsKey = localPlayerIds.join(',');
-  const stableLocalPlayerIds = useMemo(
-    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
-    [localPlayerIdsKey]
-  );
 
-  useEffect(() => {
-    let isActive = true;
-    const primaryPlayerId = stableLocalPlayerIds[0];
-    const ws = new WebSocket(
-      isSpectator
-        ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
-    );
-    wsRef.current = ws;
-
-    ws.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === 'STATE_UPDATE') {
-        setTurnTimer(data.timer);
-        setSpectatorCount(data.spectatorCount ?? 0);
-        setState(data.state);
-      } else if (data.type === 'EVENTS') {
-        const newEvents: EventLogEntry[] = [];
-        data.events.forEach((ev: any) => {
-          let msg = '';
-          if (ev.type === 'TURN_TIMED_OUT') {
-            msg = `${ev.playerId} ran out of time. Turn passed to ${ev.nextPlayerId}.`;
-            SoundEngine.playTurnChime();
-          } else if (ev.type === 'PROPERTY_BOUGHT') {
-            const space = BOARD_SPACES.find(s => s.id === ev.propertyId);
-            msg = `${ev.playerId} bought ${space?.name} for $${ev.price}`;
-            SoundEngine.playCashRegister();
-          } else if (ev.type === 'RENT_PAID') {
-            msg = `${ev.fromPlayerId} paid $${ev.amount} rent to ${ev.toPlayerId}`;
-            SoundEngine.playCashRegister();
-          } else if (ev.type === 'PASSED_GO') {
-            msg = `${ev.playerId} passed GO and collected $${ev.amount}!`;
-            SoundEngine.playCashRegister();
-          } else if (ev.type === 'TAX_PAID') {
-            msg = `${ev.playerId} paid $${ev.amount} for ${ev.taxName}.`;
-            SoundEngine.playCashRegister();
-          } else if (ev.type === 'WENT_TO_JAIL') {
-            msg = `${ev.playerId} went to Jail! (${ev.reason})`;
-            SoundEngine.playJailBars();
-          } else if (ev.type === 'GAME_RESTARTED') {
-            msg = `The game was restarted.`;
-            setSelectedPropertyId(null);
-            setEventLog([]);
-            setShowTradeManager(false);
-            setShowRestartConfirm(false);
-            setDrawnCard(null);
-          } else if (ev.type === 'DICE_ROLLED') {
-            const space = BOARD_SPACES[ev.position];
-            msg = `${ev.playerId} rolled a ${ev.dice1 + ev.dice2} and landed on ${space?.name}.`;
-            SoundEngine.playDiceRoll();
-            setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
-          } else if (ev.type === 'CARD_DRAWN') {
-            msg = `${ev.playerId} drew a ${ev.deck === 'CHANCE' ? 'Chance' : 'Community Chest'} card: "${ev.text}"`;
-            if (stableLocalPlayerIds.includes(ev.playerId)) {
-              setDrawnCard({ deck: ev.deck, text: ev.text });
-            }
-          } else if (ev.type === 'JAIL_CARD_USED') {
-            msg = `${ev.playerId} used a Get Out of Jail Free card!`;
+  function handleFrame(data: any, ctx: RoomFrameContext) {
+    if (data.type === 'STATE_UPDATE') {
+      setState(data.state);
+    } else if (data.type === 'EVENTS') {
+      data.events.forEach((ev: any) => {
+        let msg = '';
+        if (ev.type === 'TURN_TIMED_OUT') {
+          msg = `${ev.playerId} ran out of time. Turn passed to ${ev.nextPlayerId}.`;
+          SoundEngine.playTurnChime();
+        } else if (ev.type === 'PROPERTY_BOUGHT') {
+          const space = BOARD_SPACES.find(s => s.id === ev.propertyId);
+          msg = `${ev.playerId} bought ${space?.name} for $${ev.price}`;
+          SoundEngine.playCashRegister();
+        } else if (ev.type === 'RENT_PAID') {
+          msg = `${ev.fromPlayerId} paid $${ev.amount} rent to ${ev.toPlayerId}`;
+          SoundEngine.playCashRegister();
+        } else if (ev.type === 'PASSED_GO') {
+          msg = `${ev.playerId} passed GO and collected $${ev.amount}!`;
+          SoundEngine.playCashRegister();
+        } else if (ev.type === 'TAX_PAID') {
+          msg = `${ev.playerId} paid $${ev.amount} for ${ev.taxName}.`;
+          SoundEngine.playCashRegister();
+        } else if (ev.type === 'WENT_TO_JAIL') {
+          msg = `${ev.playerId} went to Jail! (${ev.reason})`;
+          SoundEngine.playJailBars();
+        } else if (ev.type === 'GAME_RESTARTED') {
+          msg = `The game was restarted.`;
+          setSelectedPropertyId(null);
+          ctx.clearEventLog();
+          setShowTradeManager(false);
+          setShowRestartConfirm(false);
+          setDrawnCard(null);
+        } else if (ev.type === 'DICE_ROLLED') {
+          const space = BOARD_SPACES[ev.position];
+          msg = `${ev.playerId} rolled a ${ev.dice1 + ev.dice2} and landed on ${space?.name}.`;
+          SoundEngine.playDiceRoll();
+          setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
+        } else if (ev.type === 'CARD_DRAWN') {
+          msg = `${ev.playerId} drew a ${ev.deck === 'CHANCE' ? 'Chance' : 'Community Chest'} card: "${ev.text}"`;
+          if (stableLocalPlayerIds.includes(ev.playerId)) {
+            setDrawnCard({ deck: ev.deck, text: ev.text });
           }
-          if (msg) {
-            addToast(msg);
-            newEvents.push({ id: crypto.randomUUID(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }), msg });
-          }
-        });
-        if (newEvents.length > 0) {
-          setEventLog(prev => [...prev, ...newEvents]);
+        } else if (ev.type === 'JAIL_CARD_USED') {
+          msg = `${ev.playerId} used a Get Out of Jail Free card!`;
         }
-      } else if (data.type === 'CHAT_HISTORY') {
-        setChatMessages(Array.isArray(data.messages) ? data.messages : []);
-      } else if (data.type === 'CHAT_MESSAGE') {
-        setChatMessages(prev => [...prev, data.message]);
-      } else if (data.type === 'ACTION_REJECTED') {
-        addToast(`Action rejected: ${data.error}`);
-      } else if (data.type === 'ERROR') {
-        setError(data.error);
-      }
-    };
+        if (msg) {
+          ctx.addToast(msg);
+          ctx.appendEventLog(msg);
+        }
+      });
+    } else if (data.type === 'ACTION_REJECTED') {
+      ctx.addToast(`Action rejected: ${data.error}`);
+    } else if (data.type === 'ERROR') {
+      setError(data.error);
+    }
+  }
 
-    ws.onclose = (ev) => {
-      if (ev?.code === 1008) clearStoredSession();
-      if (isActive) {
-        setError('Connection closed');
-      }
-    };
-
-    return () => {
-      isActive = false;
-      ws.close();
-    };
-  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
+  const {
+    reconnecting,
+    connectionError,
+    toasts,
+    eventLog,
+    showEventLog,
+    setShowEventLog,
+    dispatch: sendAction,
+    sendChat,
+    chatMessages,
+    showChat,
+    setShowChat,
+    turnTimer,
+    spectatorCount,
+    stableLocalPlayerIds,
+  } = useGameRoom({
+    roomId,
+    localPlayerIds,
+    sessionToken,
+    spectatorId,
+    disconnectMessage: 'Connection closed',
+    onMessage: handleFrame,
+    onReconnect: () => {
+      setSelectedPropertyId(null);
+      setDrawnCard(null);
+      setShowTradeManager(false);
+      setShowRestartConfirm(false);
+      setDiceRoll(null);
+      setError('');
+    },
+  });
 
   const currentTurnPlayerId = state?.players[state.currentPlayerIndex]?.id;
   useEffect(() => {
@@ -167,71 +142,64 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
       .map(([propId]) => ({ propId, name: BOARD_SPACES.find(s => s.id === propId)?.name }));
   }, [ownership, activePlayerId]);
 
-  // Event log is stored oldest-first; reverse once per log change for display.
-  const reversedEventLog = useMemo(() => [...eventLog].reverse(), [eventLog]);
-
   const handleRollDice = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'ROLL_DICE', playerId: activePlayerId }));
+    sendAction({ type: 'ROLL_DICE', playerId: activePlayerId });
   };
 
   const handleEndTurn = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'END_TURN', playerId: activePlayerId }));
+    sendAction({ type: 'END_TURN', playerId: activePlayerId });
   };
 
   const handleBuyProperty = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'BUY_PROPERTY', playerId: activePlayerId }));
+    sendAction({ type: 'BUY_PROPERTY', playerId: activePlayerId });
   };
 
   const handlePayJailFine = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'PAY_JAIL_FINE', playerId: activePlayerId }));
+    sendAction({ type: 'PAY_JAIL_FINE', playerId: activePlayerId });
   };
 
   const handleUseJailCard = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'USE_JAIL_CARD', playerId: activePlayerId }));
+    sendAction({ type: 'USE_JAIL_CARD', playerId: activePlayerId });
   };
 
   const handlePropertyAction = (actionType: string, propertyId: string) => {
-    wsRef.current?.send(JSON.stringify({ type: actionType, playerId: activePlayerId, propertyId }));
+    sendAction({ type: actionType, playerId: activePlayerId, propertyId });
   };
 
   const handleRestartGame = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'RESTART_GAME', playerId: localPlayerIds[0] }));
+    sendAction({ type: 'RESTART_GAME', playerId: localPlayerIds[0] });
     setShowRestartConfirm(false);
   };
 
   const handlePayDebt = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'PAY_DEBT', playerId: activePlayerId }));
+    sendAction({ type: 'PAY_DEBT', playerId: activePlayerId });
   };
 
   const handleDeclareBankruptcy = () => {
-    wsRef.current?.send(JSON.stringify({ type: 'DECLARE_BANKRUPTCY', playerId: activePlayerId }));
-  };
-
-  const handleSendChat = (text: string) => {
-    wsRef.current?.send(JSON.stringify({ type: 'CHAT', text }));
+    sendAction({ type: 'DECLARE_BANKRUPTCY', playerId: activePlayerId });
   };
 
   const handleProposeTrade = (trade: any) => {
-    wsRef.current?.send(JSON.stringify({ type: 'PROPOSE_TRADE', playerId: activePlayerId, ...trade }));
+    sendAction({ type: 'PROPOSE_TRADE', playerId: activePlayerId, ...trade });
     setShowTradeManager(false);
   };
 
   const handleAcceptTrade = () => {
     if (state?.activeTrade) {
-      wsRef.current?.send(JSON.stringify({ type: 'ACCEPT_TRADE', playerId: state.activeTrade.toPlayerId }));
+      sendAction({ type: 'ACCEPT_TRADE', playerId: state.activeTrade.toPlayerId });
     }
   };
 
   const handleRejectTrade = () => {
     if (state?.activeTrade) {
-      wsRef.current?.send(JSON.stringify({ type: 'REJECT_TRADE', playerId: state.activeTrade.toPlayerId }));
+      sendAction({ type: 'REJECT_TRADE', playerId: state.activeTrade.toPlayerId });
     }
   };
 
-  if (error) {
+  if (error || connectionError) {
     return (
       <div className="text-center">
-        <p className="text-red-400 mb-4">{error}</p>
+        <p className="text-red-400 mb-4">{error || connectionError}</p>
         <button onClick={onLeave} className="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg transition-colors">Return to Lobby</button>
       </div>
     );
@@ -259,6 +227,19 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-6 relative p-2 md:p-4">
+      <RoomShell
+        reconnecting={reconnecting}
+        toasts={toasts}
+        eventLog={eventLog}
+        showEventLog={showEventLog}
+        onCloseEventLog={() => setShowEventLog(false)}
+        showChat={showChat}
+        chatMessages={chatMessages}
+        onSendChat={sendChat}
+        onCloseChat={() => setShowChat(false)}
+        localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
+        localSenderRole={isSpectator ? 'spectator' : 'player'}
+      >
       {showRules && (
         <RulebookModal game="MONOPOLY" onClose={() => setShowRules(false)} />
       )}
@@ -270,15 +251,6 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
           onAnimationEnd={() => setDiceRoll(null)}
         />
       )}
-
-      {/* Toast Notifications Overlay */}
-      <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
-        {toasts.map(t => (
-          <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
-            {t.msg}
-          </div>
-        ))}
-      </div>
 
       <div className="flex flex-wrap justify-between items-center gap-3 bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
         <div>
@@ -312,37 +284,6 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
           <button onClick={onLeave} className="text-gray-400 hover:text-white transition-colors underline text-sm ml-2">Leave</button>
         </div>
       </div>
-
-      {showEventLog && (
-        <div className="absolute top-24 right-4 md:right-8 w-[calc(100vw-2rem)] sm:w-80 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
-          <div className="bg-gray-800 p-3 border-b border-gray-700 flex justify-between items-center">
-            <h3 className="font-bold text-gray-200">Event Log</h3>
-            <button onClick={() => setShowEventLog(false)} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
-          </div>
-          <div className="flex-1 overflow-y-auto p-4 space-y-2 flex flex-col-reverse">
-            {reversedEventLog.length === 0 ? (
-              <p className="text-gray-500 text-sm text-center my-4">No events yet.</p>
-            ) : (
-              reversedEventLog.map(ev => (
-                <div key={ev.id} className="text-sm border-b border-gray-800 pb-2">
-                  <span className="text-gray-500 text-xs mr-2">[{ev.time}]</span>
-                  <span className="text-gray-300">{ev.msg}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {showChat && (
-        <RoomChat
-          messages={chatMessages}
-          onSend={handleSendChat}
-          onClose={() => setShowChat(false)}
-          localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
-          localSenderRole={isSpectator ? 'spectator' : 'player'}
-        />
-      )}
 
       {showRestartConfirm && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center">
@@ -569,6 +510,7 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
           </MonopolyBoard>
         </div>
       </div>
+      </RoomShell>
     </div>
   );
 }

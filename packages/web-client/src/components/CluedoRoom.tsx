@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playerId } from '@packages/engine-core';
-import { clearStoredSession } from '../utils/session';
 import {
   BOARD_ROOMS,
   CLUE_CARD_MAP,
@@ -24,15 +23,12 @@ import {
 } from '@packages/cluedo-engine';
 import { CluedoBoard } from './CluedoBoard';
 import { CluedoNotepad } from './CluedoNotepad';
-import { RoomChat, type ChatMessage } from './RoomChat';
 import { RoomInvite } from './RoomInvite';
 import { RulebookModal } from './RulebookModal';
-import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
-import { useToasts } from '../hooks/useToasts';
+import { TurnTimer } from './TurnTimer';
+import { RoomShell } from './RoomShell';
+import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
 import { SoundEngine } from '../utils/SoundEngine';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-const WS_URL = API_URL.replace(/^http/, 'ws');
 
 interface Props {
   roomId: string;
@@ -41,12 +37,6 @@ interface Props {
   spectatorId?: string;
   roomCode?: string;
   onLeave: () => void;
-}
-
-interface EventLogEntry {
-  id: string;
-  time: string;
-  msg: string;
 }
 
 function formatEventMessage(ev: CluedoEvent): string {
@@ -121,15 +111,7 @@ export function CluedoRoom({
 }: Props) {
   const [state, setState] = useState<CluedoState | null>(null);
   const [error, setError] = useState('');
-  const [eventLog, setEventLog] = useState<EventLogEntry[]>([]);
-  const [showEventLog, setShowEventLog] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [showChat, setShowChat] = useState(false);
   const [showRules, setShowRules] = useState(false);
-  const [turnTimer, setTurnTimer] = useState<TurnTimerMeta | undefined>(undefined);
-  const [spectatorCount, setSpectatorCount] = useState(0);
-  const [botSeats, setBotSeats] = useState<string[]>([]);
-  const [serverViewerId, setServerViewerId] = useState<string | null>(null);
   const [revealedSeat, setRevealedSeat] = useState<string | null>(null);
 
   // Suggestion / Accusation / Bonus form state
@@ -140,81 +122,69 @@ export function CluedoRoom({
   const [peekTargetId, setPeekTargetId] = useState<string>('');
   const [peekCardIndex, setPeekCardIndex] = useState<number>(0);
 
-  const { toasts, addToast } = useToasts();
   const isSpectator = Boolean(spectatorId);
-  const wsRef = useRef<WebSocket | null>(null);
   const stepKeyRef = useRef('');
-  const localPlayerIdsKey = localPlayerIds.join(',');
-  const stableLocalPlayerIds = useMemo(
-    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
-    [localPlayerIdsKey]
-  );
 
-  useEffect(() => {
-    let isActive = true;
-    const query = spectatorId
-      ? `spectatorId=${encodeURIComponent(spectatorId)}&token=${encodeURIComponent(sessionToken)}`
-      : `playerId=${encodeURIComponent(stableLocalPlayerIds[0] || '')}&token=${encodeURIComponent(sessionToken)}`;
-    const ws = new WebSocket(`${WS_URL}/rooms/${roomId}/ws?${query}`);
-    wsRef.current = ws;
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'STATE_UPDATE') {
-          const nextState = msg.state as CluedoState;
-          const nextKey = `${nextState.phase}:${nextState.turnNumber}:${nextState.activePlayerId ?? ''}:${nextState.activeResponderId ?? ''}`;
-          if (stepKeyRef.current !== nextKey) {
-            stepKeyRef.current = nextKey;
-            setShowAccusePanel(false);
-            setRevealedSeat(null);
-          }
-          setState(nextState);
-          if (msg.timer) setTurnTimer(msg.timer);
-          if (typeof msg.spectatorCount === 'number') setSpectatorCount(msg.spectatorCount);
-          if (Array.isArray(msg.botSeats)) setBotSeats(msg.botSeats);
-          if (typeof msg.viewerPlayerId === 'string') setServerViewerId(msg.viewerPlayerId);
-          setError('');
-        } else if (msg.type === 'EVENTS' && Array.isArray(msg.events)) {
-          const timeStr = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          const nextEntries: EventLogEntry[] = [];
-          for (const ev of msg.events as CluedoEvent[]) {
-            const text = formatEventMessage(ev);
-            nextEntries.push({ id: `${Date.now()}-${Math.random()}`, time: timeStr, msg: text });
-            if (ev.type === 'DICE_ROLLED') SoundEngine.playDiceRoll();
-            if (ev.type === 'GAME_OVER') {
-              if (!ev.unsolved) SoundEngine.playVictorySound();
-              addToast(text);
-            } else if (ev.type === 'ACCUSATION_RESULT' && !ev.correct) {
-              addToast(text);
-            } else if (ev.type === 'BONUS_CARD_DRAWN' || ev.type === 'SUGGESTION_MADE') {
-              addToast(text);
-            }
-          }
-          setEventLog(prev => [...nextEntries.reverse(), ...prev].slice(0, 60));
-        } else if (msg.type === 'CHAT_HISTORY' && Array.isArray(msg.messages)) {
-          setChatMessages(msg.messages);
-        } else if (msg.type === 'CHAT_MESSAGE' && msg.message) {
-          setChatMessages(prev => [...prev, msg.message]);
-        } else if (msg.type === 'ACTION_REJECTED' || msg.type === 'ERROR') {
-          setError(msg.error || 'Action rejected');
-        }
-      } catch {
-        // Ignore malformed frame
+  function handleFrame(msg: any, ctx: RoomFrameContext) {
+    if (msg.type === 'STATE_UPDATE') {
+      const nextState = msg.state as CluedoState;
+      const nextKey = `${nextState.phase}:${nextState.turnNumber}:${nextState.activePlayerId ?? ''}:${nextState.activeResponderId ?? ''}`;
+      if (stepKeyRef.current !== nextKey) {
+        stepKeyRef.current = nextKey;
+        setShowAccusePanel(false);
+        setRevealedSeat(null);
       }
-    };
+      setState(nextState);
+      setError('');
+    } else if (msg.type === 'EVENTS' && Array.isArray(msg.events)) {
+      for (const ev of msg.events as CluedoEvent[]) {
+        const text = formatEventMessage(ev);
+        ctx.appendEventLog(text);
+        if (ev.type === 'DICE_ROLLED') SoundEngine.playDiceRoll();
+        if (ev.type === 'GAME_OVER') {
+          if (!ev.unsolved) SoundEngine.playVictorySound();
+          ctx.addToast(text);
+        } else if (ev.type === 'ACCUSATION_RESULT' && !ev.correct) {
+          ctx.addToast(text);
+        } else if (ev.type === 'BONUS_CARD_DRAWN' || ev.type === 'SUGGESTION_MADE') {
+          ctx.addToast(text);
+        }
+      }
+    } else if (msg.type === 'ACTION_REJECTED' || msg.type === 'ERROR') {
+      setError(msg.error || 'Action rejected');
+    }
+  }
 
-    ws.onclose = (ev) => {
-      if (ev?.code === 1008) clearStoredSession();
-      if (isActive) setError('Connection lost to game room.');
-    };
-
-    return () => {
-      isActive = false;
-      ws.close();
-      wsRef.current = null;
-    };
-  }, [roomId, sessionToken, spectatorId, stableLocalPlayerIds, addToast]);
+  const {
+    reconnecting,
+    connectionError,
+    toasts,
+    eventLog,
+    showEventLog,
+    setShowEventLog,
+    dispatch: sendAction,
+    sendChat,
+    chatMessages,
+    showChat,
+    setShowChat,
+    turnTimer,
+    spectatorCount,
+    botSeats,
+    serverViewerId,
+    stableLocalPlayerIds,
+  } = useGameRoom({
+    roomId,
+    localPlayerIds,
+    sessionToken,
+    spectatorId,
+    disconnectMessage: 'Connection lost to game room.',
+    onMessage: handleFrame,
+    onReconnect: () => {
+      setShowAccusePanel(false);
+      setRevealedSeat(null);
+      setError('');
+    },
+  });
 
   const humanLocalIds = useMemo(
     () => stableLocalPlayerIds.filter(id => !botSeats.includes(id)),
@@ -227,22 +197,8 @@ export function CluedoRoom({
   useEffect(() => {
     if (!isHotSeatMultiHuman || !revealedSeat) return;
     if (serverViewerId === revealedSeat) return;
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: revealedSeat }));
-    }
-  }, [isHotSeatMultiHuman, revealedSeat, serverViewerId]);
-
-  const sendAction = (action: Record<string, unknown>) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(action));
-    }
-  };
-
-  const sendChat = (text: string) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'CHAT', text }));
-    }
-  };
+    sendAction({ type: 'HOTSEAT_VIEWER', playerId: revealedSeat });
+  }, [isHotSeatMultiHuman, revealedSeat, serverViewerId, sendAction]);
 
   const viewerId = isSpectator
     ? '__spectator__'
@@ -282,10 +238,10 @@ export function CluedoRoom({
   }, [state, canSelectMove]);
 
   if (!state) {
-    if (error) {
+    if (error || connectionError) {
       return (
         <div className="flex flex-col items-center justify-center gap-4 py-16 text-center px-4">
-          <h2 className="text-xl text-red-400 font-bold">{error}</h2>
+          <h2 className="text-xl text-red-400 font-bold">{error || connectionError}</h2>
           <button onClick={onLeave} className="px-4 py-2 rounded-lg bg-gray-800 text-gray-200 hover:bg-gray-700 text-sm font-semibold">
             Back to Lobby
           </button>
@@ -294,7 +250,7 @@ export function CluedoRoom({
     }
     return (
       <div className="flex flex-col items-center justify-center gap-4 py-16">
-        <div className="text-amber-300 text-lg font-bold animate-pulse">Entering Tudor Mansion...</div>
+        <div className="text-amber-300 text-lg font-bold animate-pulse">{reconnecting ? 'Reconnecting...' : 'Entering Tudor Mansion...'}</div>
         <button onClick={onLeave} className="px-4 py-2 rounded-lg bg-gray-800 text-gray-300 hover:bg-gray-700 text-sm">
           Back to Lobby
         </button>
@@ -322,20 +278,24 @@ export function CluedoRoom({
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-4">
-      {/* Toasts */}
-      {toasts.length > 0 && (
-        <div className="fixed top-4 left-4 right-4 sm:left-auto sm:right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
-          {toasts.map(t => (
-            <div
-              key={t.id}
-              className="px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium border bg-gray-900/95 border-amber-700/60 text-amber-100 break-words"
-            >
-              {t.msg}
-            </div>
-          ))}
-        </div>
-      )}
-
+      <RoomShell
+        reconnecting={reconnecting}
+        toasts={toasts}
+        eventLog={eventLog}
+        showEventLog={showEventLog}
+        onCloseEventLog={() => setShowEventLog(false)}
+        eventLogTitle="Investigation Log"
+        eventLogVariant="inline"
+        showInlineEventLogClose
+        showChat={showChat}
+        chatMessages={chatMessages}
+        onSendChat={sendChat}
+        onCloseChat={() => setShowChat(false)}
+        localSenderId={spectatorId || viewerPlayer?.id || stableLocalPlayerIds[0] || ''}
+        localSenderRole={isSpectator ? 'spectator' : 'player'}
+        toastTone="amber"
+        toastPosition="top"
+      >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-gray-800/80 border border-gray-700 rounded-2xl px-4 py-3">
         <div className="flex items-center gap-3 flex-wrap">
@@ -391,10 +351,12 @@ export function CluedoRoom({
         </div>
       </div>
 
-      {error && (
+      {(error || connectionError) && (
         <div role="alert" className="bg-red-950/80 border border-red-700 text-red-200 px-4 py-2 rounded-xl text-sm flex justify-between items-center">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError('')} className="text-red-300 hover:text-white font-bold ml-3">&times;</button>
+          <span>{error || connectionError}</span>
+          {error && (
+            <button type="button" onClick={() => setError('')} className="text-red-300 hover:text-white font-bold ml-3">&times;</button>
+          )}
         </div>
       )}
 
@@ -946,41 +908,9 @@ export function CluedoRoom({
         </div>
       )}
 
-      {/* Event Log Modal/Drawer */}
-      {showEventLog && (
-        <div className="bg-gray-800/95 border border-gray-700 rounded-xl p-4 max-h-60 overflow-y-auto">
-          <div className="flex justify-between items-center mb-2">
-            <h3 className="text-xs font-black uppercase tracking-wider text-gray-400">Investigation Log</h3>
-            <button type="button" onClick={() => setShowEventLog(false)} className="text-gray-400 hover:text-white">&times;</button>
-          </div>
-          <div className="space-y-1 text-xs text-gray-300">
-            {eventLog.length === 0 ? (
-              <div className="text-gray-500">No events yet.</div>
-            ) : (
-              eventLog.map(entry => (
-                <div key={entry.id}>
-                  <span className="text-gray-500 font-mono mr-2">{entry.time}</span>
-                  <span>{entry.msg}</span>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Room Chat */}
-      {showChat && (
-        <RoomChat
-          messages={chatMessages}
-          onSend={sendChat}
-          onClose={() => setShowChat(false)}
-          localSenderId={spectatorId || viewerPlayer?.id || stableLocalPlayerIds[0] || ''}
-          localSenderRole={isSpectator ? 'spectator' : 'player'}
-        />
-      )}
-
       {/* Rules Modal */}
       {showRules && <RulebookModal game="CLUEDO" onClose={() => setShowRules(false)} />}
+      </RoomShell>
     </div>
   );
 }

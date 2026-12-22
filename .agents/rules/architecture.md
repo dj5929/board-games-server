@@ -77,10 +77,11 @@ Imports may **only** flow downward along this DAG. Upward, circular, and lateral
 
 - **Rule 12: Wire Protocol Stability.**
   - Preserve the existing two-frame broadcast contract (`STATE_UPDATE` followed by `EVENTS`) and frame shapes (`STATE_UPDATE` carries `{ type, state, timer: { turnStartedAt, turnTimeLimitMs }, spectatorCount }`; alongside `EVENTS`, `CHAT_HISTORY`, `CHAT_MESSAGE`, `ACTION_REJECTED`, `ERROR`, inbound `CHAT`, and `HOTSEAT_VIEWER`).
-  - Any breaking wire change (e.g., merging `STATE_UPDATE` + `EVENTS`) must be introduced behind a versioned protocol—never silently changed in place.
+  - Additive, backward-compatible fields are allowed without a protocol bump: `code` on `ACTION_REJECTED`/`ERROR`, `stateVersion` on `STATE_UPDATE`, and optional `expectedVersion`/`clientSeq` on inbound dispatch envelopes (Rules 15, 25). Never remove or rename existing fields.
+  - Any breaking wire change (e.g., merging `STATE_UPDATE` + `EVENTS`) must be introduced behind a versioned protocol-never silently changed in place.
 - **Rule 13: Zero Game Logic & Room/Board Split in `packages/web-client`.**
   - The client renders strictly from the server-projected `IGameState` and dispatches Zod-compatible actions over WebSocket. Never compute legal moves, dice/RNG outcomes, win conditions, scoring, or hidden-info filtering in React components.
-  - Split containers from presentation: `*Room.tsx` owns WebSocket lifecycle, timers, chat, toasts, SFX, invites, and `RESTART_GAME` rematch overlays; `*Board.tsx` is memoized (`React.memo`) and receives data/callbacks via props or `children` (see [packages/web-client/AGENTS.md](../../packages/web-client/AGENTS.md)).
+  - Split containers from presentation: `*Room.tsx` owns WebSocket lifecycle, timers, chat, toasts, SFX, invites, and `RESTART_GAME` rematch overlays; `*Board.tsx` is memoized (`React.memo`) and receives data/callbacks via props or `children` (see [packages/web-client/AGENTS.md](../../packages/web-client/AGENTS.md)). Shared chrome/lifecycle helpers (`useGameRoom`, `<RoomShell>`) centralize WebSocket reconnect, chat, toasts, and event-log presentation while every `*Room.tsx` keeps its game-specific layout, hot-seat handoff, and turn controls.
   - Isolate `react-zoom-pan-pinch` transform layers from rapidly updating HUD overlays, and keep static SVG/board geometry separate from dynamic tokens/highlights (see [boardgame-web-client](../skills/boardgame-web-client/SKILL.md#3-web-client-svg-boards--react-zoom-pan-pinch-performance)).
   - Lazy-load every room chunk in `App.tsx`, persist active credentials in `sessionStorage` (`bgs_active_session`) until `Leave` (`?join=`/`?watch=` deep links win), and guard `useEffect` WebSocket hooks with an `isActive` flag against React Strict Mode double-mounts.
 
@@ -88,27 +89,27 @@ Imports may **only** flow downward along this DAG. Upward, circular, and lateral
 
 ## 6. Reliability, Concurrency & Operations (Rules 14–21)
 
-- **Rule 14: Non-Re-Entrant, Synchronous Dispatch Atomicity.** *(Synchronous today; explicit re-entrancy guard is Target.)*
+- **Rule 14: Non-Re-Entrant, Synchronous Dispatch Atomicity.** *(Enforced today.)*
   - `Room.dispatch()` executes `engine.isValidAction()` → `engine.reduce()` → state swap synchronously with **no `await`** inside the critical section.
-  - Never allow timeout callbacks, Pub/Sub handlers, or bot listeners to re-enter `dispatch()` mid-transition; guard or queue nested calls if listeners ever gain synchronous callbacks back into `Room`.
-- **Rule 15: Monotonic `stateVersion` & Stale-Action Rejection.** *(Target.)*
-  - Maintain a monotonic `stateVersion` per room incremented on every accepted transition and sent in `STATE_UPDATE`.
-  - Support optional `expectedVersion` / `clientSeq` on inbound actions so duplicate or stale clicks (e.g., double-clicking `END_TURN` or acting after a turn timeout) are rejected idempotently instead of mutating the wrong turn.
-- **Rule 16: Snapshot `schemaVersion` & Safe Rehydration Fallback.** *(Target.)*
-  - Stamp persisted Redis room snapshots with a `schemaVersion` (global or per game).
-  - On `initFromRedis`, run an explicit migration or cleanly discard incompatible snapshots instead of rehydrating mismatched state shapes across rolling VPS deploys (`deploy.yml`).
-- **Rule 17: Graceful Shutdown & Flush Contract.** *(Target.)*
-  - Handle `SIGTERM` and `SIGINT` in `server.ts`: stop accepting new HTTP/WS traffic, stop `BotController`, cleanup, and turn timers, flush pending `queueMicrotask` `saveState()` writes to Redis, close sockets cleanly, and disconnect Redis before exit.
-- **Rule 18: Container Health & Readiness Endpoints.** *(Target.)*
-  - Expose lightweight `/healthz` (liveness: returns `200` when the event loop is responsive) and `/readyz` (readiness: verifies Redis `PING` when `REDIS_URL` is configured) for Docker Compose healthchecks and external reverse proxies.
+  - Never allow timeout callbacks, Pub/Sub handlers, or bot listeners to re-enter `dispatch()` mid-transition; `Room.dispatch()` guards re-entrancy with a synchronous queue so nested dispatches run only after the current transition commits.
+- **Rule 15: Monotonic `stateVersion` & Stale-Action Rejection.** *(Enforced today.)*
+  - Maintain a monotonic `stateVersion` per room incremented on every accepted transition and sent in `STATE_UPDATE` (and Pub/Sub state broadcasts). A fresh room starts at version `0`.
+  - Support optional `expectedVersion` / `clientSeq` on inbound actions so duplicate or stale clicks (e.g., double-clicking `END_TURN` or acting after a turn timeout) are rejected idempotently with `ACTION_REJECTED` code `STALE_VERSION` instead of mutating the wrong turn.
+- **Rule 16: Snapshot `schemaVersion` & Safe Rehydration Fallback.** *(Enforced today.)*
+  - Stamp persisted Redis room snapshots with a `schemaVersion` (global or per game; currently `ROOM_SNAPSHOT_SCHEMA_VERSION = 1`).
+  - On `initFromRedis`, run an explicit migration (`migrateRoomSnapshot`: legacy unversioned/`0` snapshots are upgraded and re-persisted) or cleanly discard incompatible snapshots (deleting the Redis key) instead of rehydrating mismatched state shapes across rolling VPS deploys (`deploy.yml`).
+- **Rule 17: Graceful Shutdown & Flush Contract.** *(Enforced today.)*
+  - Handle `SIGTERM` and `SIGINT` in `server.ts`: stop accepting new HTTP/WS traffic, stop `BotController`, cleanup, and turn timers, flush pending `queueMicrotask` `saveState()` writes to Redis (`Room.flushState()` via `RoomManager.destroy()`), close sockets cleanly, and disconnect Redis before exit.
+- **Rule 18: Container Health & Readiness Endpoints.** *(Enforced today.)*
+  - Expose lightweight `/healthz` (liveness: returns `200` when the event loop is responsive) and `/readyz` (readiness: verifies Redis `PING` when `REDIS_URL` is configured; returns `503` when unreachable) for Docker Compose healthchecks and external reverse proxies. Both probes are exempt from HTTP rate limiting.
 - **Rule 19: Single-Writer / Multi-Instance Concurrency Contract.** *(Sticky single-writer baseline.)*
   - Because `Room.dispatch()` runs in-process without distributed locking, multi-instance deployments using `PubSubManager` **must** route all writes for a given room to a single active writer (sticky sessions) **unless** a Redis CAS/version-check or distributed ownership lease is added first.
-- **Rule 20: Startup Fail-Fast vs. Graceful Degradation.** *(Partially enforced today; production Redis boot check is Target.)*
-  - **Fail fast:** Port/bind errors and invalid required configuration abort boot (`process.exit(1)`). *(Target)* When `NODE_ENV=production` and `REDIS_URL` is configured, fail readiness/boot if Redis is unreachable after bounded retries.
-  - **Degrade cleanly:** Unset `REDIS_URL` in dev/tests falls back to in-memory `Map`; a single corrupt Redis snapshot during `initFromRedis` is logged and skipped without crashing the process.
-- **Rule 21: Inbound WebSocket Hardening (`maxPayload` & `Origin` Check).** *(Target.)*
-  - Configure an explicit `maxPayload` byte cap on `@fastify/websocket` (e.g., 16–64 KB) to block oversized frame abuse.
-  - Validate the WebSocket upgrade `Origin` header against `CORS_ORIGIN` (since browsers bypass CORS preflight on WS upgrades), aligned with the best-effort hardening posture in [mission-and-tech.md](./mission-and-tech.md).
+- **Rule 20: Startup Fail-Fast vs. Graceful Degradation.** *(Enforced today.)*
+  - **Fail fast:** Port/bind errors and invalid required configuration abort boot (`process.exit(1)`). When `NODE_ENV=production` and `REDIS_URL` is configured, `start()` fails boot if Redis is unreachable after bounded retries (`waitForRedisReady()`: 5 attempts, 1s delay, 2s timeout per ping).
+  - **Degrade cleanly:** Unset `REDIS_URL` in dev/tests falls back to in-memory `Map`; a single corrupt/incompatible Redis snapshot during `initFromRedis` is logged and skipped without crashing the process.
+- **Rule 21: Inbound WebSocket Hardening (`maxPayload` & `Origin` Check).** *(Enforced today.)*
+  - Configure an explicit `maxPayload` byte cap on `@fastify/websocket` (`WS_MAX_PAYLOAD_BYTES = 64 KB`) to block oversized frame abuse (oversized frames close with `1009`).
+  - Validate the WebSocket upgrade `Origin` header against `CORS_ORIGIN` (since browsers bypass CORS preflight on WS upgrades), aligned with the best-effort hardening posture in [mission-and-tech.md](./mission-and-tech.md). Non-browser clients that omit `Origin` are allowed; a present `Origin` must be in the allowlist (or allowlist is `*`), otherwise the upgrade is rejected with `403`.
 
 ---
 
@@ -121,12 +122,12 @@ Imports may **only** flow downward along this DAG. Upward, circular, and lateral
   - `IGameEvent` payloads carry structured domain facts only (IDs, amounts, tile/card IDs, flags)—never localized display prose, emojis, CSS classes, or sound names. Presentation formatting, toasts, and SFX live solely in `packages/web-client`.
 - **Rule 24: Bounded State Footprint.**
   - Keep `IGameState` bounded in serialized JSON size—never accumulate unbounded action logs or event histories inside authoritative room state (protects Redis snapshots and per-recipient WebSocket broadcasts).
-- **Rule 25: Machine-Readable Error Codes.** *(Target.)*
-  - Pair human-readable `error` strings in `ACTION_REJECTED` and `ERROR` frames with a stable union/enum `code` (e.g., `INVALID_ACTION`, `NOT_YOUR_TURN`, `INVALID_SCHEMA`, `RATE_LIMITED`, `STALE_VERSION`, `ROOM_FULL`) so clients never rely on brittle string matching.
-- **Rule 26: Ephemeral Deterministic Crash/Repro Ring Buffer.** *(Target.)*
-  - Leverage pure `reduce(state, action, rng)` by retaining a bounded in-memory ring buffer of `{ initialSeed, lastNActions }` per room (optional in snapshots) to reproduce rare rules bugs without introducing a relational match-history DB.
-- **Rule 27: Client Reconnect = Full Authoritative Resync.** *(Target — pairs with deferred auto-reconnect in [PROJECT_TRACKER.md](../../PROJECT_TRACKER.md).)*
-  - On reconnect, the client discards transient local action locks and replaces its view wholesale with the server's fresh `STATE_UPDATE`—never attempting to diff, merge, or replay local state over authoritative server state.
+- **Rule 25: Machine-Readable Error Codes.** *(Enforced today.)*
+  - Pair human-readable `error` strings in `ACTION_REJECTED` and `ERROR` frames with a stable union/enum `code` (`packages/server/src/errorCodes.ts`: `INVALID_ACTION`, `NOT_YOUR_TURN`, `INVALID_SCHEMA`, `RATE_LIMITED`, `STALE_VERSION`, `ROOM_FULL`, etc.) so clients never rely on brittle string matching. Retain the `error` prose for backward compatibility.
+- **Rule 26: Ephemeral Deterministic Crash/Repro Ring Buffer.** *(Enforced today.)*
+  - Leverage pure `reduce(state, action, rng)` by retaining a bounded in-memory ring buffer of `{ initialSeed, lastNActions }` per room (`MAX_REPRO_ACTIONS = 50`, `initialSeed` seeded per room, `Room.getReproInfo()`) and optionally persisting `initialSeed`/`stateVersion`/`reproActions` in snapshots to reproduce rare rules bugs without introducing a relational match-history DB.
+- **Rule 27: Client Reconnect = Full Authoritative Resync.** *(Enforced today.)*
+  - On reconnect, the client discards transient local action locks and replaces its view wholesale with the server's fresh `STATE_UPDATE`-never attempting to diff, merge, or replay local state over authoritative server state. `useGameRoom` auto-reconnects unexpected drops with bounded exponential backoff (5 attempts, 500ms base, 8s cap) behind a non-destructive `"Reconnecting..."` banner, resets local locks via `onReconnect`, clears credentials on `1008`, and never retries intentional `1000`/`1001` closes.
 - **Rule 28: Engine Public Surface Boundary (Barrel Discipline).** *(Enforced today.)*
   - Consumers (`@packages/ai`, `@packages/server`, `packages/web-client`) may import **only** from a package's public entry point (e.g., `@packages/<game>-engine`), never deep-importing internal files (`@packages/<game>-engine/src/...`).
 

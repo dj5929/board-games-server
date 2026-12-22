@@ -9,16 +9,12 @@ import type {
 import { NightOfTheNinjaBoard } from './NightOfTheNinjaBoard';
 import { HouseBadge, NinjaCardView } from './NightOfTheNinjaCards';
 import { NightOfTheNinjaResolution } from './NightOfTheNinjaResolution';
-import { RoomChat, type ChatMessage } from './RoomChat';
 import { RoomInvite } from './RoomInvite';
 import { RulebookModal } from './RulebookModal';
-import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
-import { useToasts } from '../hooks/useToasts';
+import { TurnTimer } from './TurnTimer';
+import { RoomShell } from './RoomShell';
+import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
 import { SoundEngine } from '../utils/SoundEngine';
-import { clearStoredSession } from '../utils/session';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
-const WS_URL = API_URL.replace(/^http/, 'ws');
 
 interface Props {
   roomId: string;
@@ -27,12 +23,6 @@ interface Props {
   spectatorId?: string;
   roomCode?: string;
   onLeave: () => void;
-}
-
-interface EventLogEntry {
-  id: string;
-  time: string;
-  msg: string;
 }
 
 function formatEventMessage(ev: NightOfTheNinjaEvent): string {
@@ -129,19 +119,9 @@ export function NightOfTheNinjaRoom({
   const [selectedDraftCard, setSelectedDraftCard] = useState<CardId | null>(null);
   const [selectedDeclareIds, setSelectedDeclareIds] = useState<CardId[]>([]);
   const [hideSecretHouse, setHideSecretHouse] = useState(false);
-  const [eventLog, setEventLog] = useState<EventLogEntry[]>([]);
-  const [showEventLog, setShowEventLog] = useState(false);
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [showChat, setShowChat] = useState(false);
   const [showRules, setShowRules] = useState(false);
-  const [turnTimer, setTurnTimer] = useState<TurnTimerMeta | undefined>(undefined);
-  const [spectatorCount, setSpectatorCount] = useState(0);
-  const [botSeats, setBotSeats] = useState<string[]>([]);
-  const [serverViewerId, setServerViewerId] = useState<string | null>(null);
   const [revealedSeat, setRevealedSeat] = useState<string | null>(null);
-  const { toasts, addToast } = useToasts();
   const isSpectator = Boolean(spectatorId);
-  const wsRef = useRef<WebSocket | null>(null);
   const botSeatsRef = useRef<string[]>([]);
   const stepKeyRef = useRef<string>('');
   const localPlayerIdsKey = localPlayerIds.join(',');
@@ -150,7 +130,95 @@ export function NightOfTheNinjaRoom({
     [localPlayerIdsKey]
   );
 
-  const reversedEventLog = useMemo(() => [...eventLog].reverse(), [eventLog]);
+  function handleFrame(data: any, ctx: RoomFrameContext) {
+    if (data.type === 'STATE_UPDATE') {
+      const nextBots: string[] = Array.isArray(data.botSeats) ? data.botSeats : botSeatsRef.current;
+      if (Array.isArray(data.botSeats)) {
+        botSeatsRef.current = data.botSeats;
+      }
+      const nextState = data.state as NightOfTheNinjaState;
+      const nextHumans = stableLocalPlayerIds.filter(id => !nextBots.includes(id));
+      if (!isSpectator && nextHumans.length > 1) {
+        const nextNeeded = getNeededHotSeatPlayer(nextState, nextHumans);
+        setRevealedSeat(prev => (prev && prev === nextNeeded ? prev : null));
+      }
+      const nextStepKey = `${nextState.roundNumber}:${nextState.phase}:${nextState.nightStep}:${typeof data.viewerPlayerId === 'string' ? data.viewerPlayerId : ''}`;
+      if (stepKeyRef.current !== nextStepKey) {
+        stepKeyRef.current = nextStepKey;
+        setSelectedDraftCard(null);
+        setSelectedDeclareIds([]);
+      }
+      setState(nextState);
+      setError('');
+    } else if (data.type === 'ACTION_REJECTED') {
+      ctx.addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
+    } else if (data.type === 'ERROR') {
+      setError(data.error);
+      ctx.addToast(`Error: ${data.error}`);
+    } else if (data.type === 'EVENTS') {
+      for (const ev of data.events as NightOfTheNinjaEvent[]) {
+        if (ev.type === 'PLAYER_KILLED') {
+          SoundEngine.playNinjaStrike();
+        } else if (ev.type === 'GAME_OVER') {
+          SoundEngine.playVictorySound();
+        } else if (
+          ev.type === 'HONOR_TOKEN_GAINED' ||
+          ev.type === 'HONOR_TOKEN_STOLEN' ||
+          ev.type === 'HONOR_TOKENS_SWAPPED'
+        ) {
+          SoundEngine.playCashRegister();
+        } else if (
+          ev.type === 'ROUND_STARTED' ||
+          ev.type === 'NIGHT_PHASE_STARTED' ||
+          ev.type === 'REACT_PLAYED'
+        ) {
+          SoundEngine.playTurnChime();
+        }
+
+        if (ev.type === 'GAME_RESTARTED') {
+          ctx.clearEventLog();
+          setSelectedDraftCard(null);
+          setSelectedDeclareIds([]);
+        }
+
+        const msg = formatEventMessage(ev);
+        ctx.addToast(msg);
+        ctx.appendEventLog(msg);
+      }
+    }
+  }
+
+  const {
+    reconnecting,
+    connectionError,
+    toasts,
+    eventLog,
+    showEventLog,
+    setShowEventLog,
+    dispatch,
+    sendChat,
+    chatMessages,
+    showChat,
+    setShowChat,
+    turnTimer,
+    spectatorCount,
+    botSeats,
+    serverViewerId,
+  } = useGameRoom({
+    roomId,
+    localPlayerIds: stableLocalPlayerIds,
+    sessionToken,
+    spectatorId,
+    disconnectMessage: 'Connection lost to game room.',
+    onMessage: handleFrame,
+    onReconnect: () => {
+      setSelectedDraftCard(null);
+      setSelectedDeclareIds([]);
+      setRevealedSeat(null);
+      setError('');
+    },
+  });
+
   const humanLocalIds = useMemo(
     () => localPlayerIds.filter(id => !botSeats.includes(id)),
     [localPlayerIds, botSeats]
@@ -173,133 +241,14 @@ export function NightOfTheNinjaRoom({
   useEffect(() => {
     if (!isMultiHumanHotSeat || !state || isPublicPhase) return;
     if (!isRevealedForNeeded && serverViewerId && serverViewerId !== '__spectator__') {
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: '__spectator__' }));
-      }
+      dispatch({ type: 'HOTSEAT_VIEWER', playerId: '__spectator__' });
     }
-  }, [isMultiHumanHotSeat, state, isPublicPhase, isRevealedForNeeded, serverViewerId]);
+  }, [isMultiHumanHotSeat, state, isPublicPhase, isRevealedForNeeded, serverViewerId, dispatch]);
 
-  useEffect(() => {
-    let isActive = true;
-    const primaryPlayerId = stableLocalPlayerIds[0];
-    const ws = new WebSocket(
-      isSpectator
-        ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
-    );
-    wsRef.current = ws;
-
-    ws.onmessage = event => {
-      const data = JSON.parse(event.data);
-      if (data.type === 'STATE_UPDATE') {
-        if (!isActive) return;
-        setTurnTimer(data.timer);
-        setSpectatorCount(data.spectatorCount ?? 0);
-        const nextBots: string[] = Array.isArray(data.botSeats) ? data.botSeats : botSeatsRef.current;
-        if (Array.isArray(data.botSeats)) {
-          botSeatsRef.current = data.botSeats;
-          setBotSeats(data.botSeats);
-        }
-        if (typeof data.viewerPlayerId === 'string') {
-          setServerViewerId(data.viewerPlayerId);
-        }
-        const nextState = data.state as NightOfTheNinjaState;
-        const nextHumans = stableLocalPlayerIds.filter(id => !nextBots.includes(id));
-        if (!isSpectator && nextHumans.length > 1) {
-          const nextNeeded = getNeededHotSeatPlayer(nextState, nextHumans);
-          setRevealedSeat(prev => (prev && prev === nextNeeded ? prev : null));
-        }
-        const nextStepKey = `${nextState.roundNumber}:${nextState.phase}:${nextState.nightStep}:${typeof data.viewerPlayerId === 'string' ? data.viewerPlayerId : ''}`;
-        if (stepKeyRef.current !== nextStepKey) {
-          stepKeyRef.current = nextStepKey;
-          setSelectedDraftCard(null);
-          setSelectedDeclareIds([]);
-        }
-        setState(nextState);
-      } else if (data.type === 'ACTION_REJECTED') {
-        addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
-      } else if (data.type === 'ERROR') {
-        setError(data.error);
-        addToast(`Error: ${data.error}`);
-      } else if (data.type === 'EVENTS') {
-        for (const ev of data.events as NightOfTheNinjaEvent[]) {
-          if (ev.type === 'PLAYER_KILLED') {
-            SoundEngine.playNinjaStrike();
-          } else if (ev.type === 'GAME_OVER') {
-            SoundEngine.playVictorySound();
-          } else if (
-            ev.type === 'HONOR_TOKEN_GAINED' ||
-            ev.type === 'HONOR_TOKEN_STOLEN' ||
-            ev.type === 'HONOR_TOKENS_SWAPPED'
-          ) {
-            SoundEngine.playCashRegister();
-          } else if (
-            ev.type === 'ROUND_STARTED' ||
-            ev.type === 'NIGHT_PHASE_STARTED' ||
-            ev.type === 'REACT_PLAYED'
-          ) {
-            SoundEngine.playTurnChime();
-          }
-
-          if (ev.type === 'GAME_RESTARTED') {
-            setEventLog([]);
-            setSelectedDraftCard(null);
-            setSelectedDeclareIds([]);
-          }
-
-          const msg = formatEventMessage(ev);
-          addToast(msg);
-          setEventLog(prev => [
-            ...prev,
-            {
-              id: crypto.randomUUID(),
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-              msg,
-            },
-          ]);
-        }
-      } else if (data.type === 'CHAT_HISTORY') {
-        setChatMessages(Array.isArray(data.messages) ? data.messages : []);
-      } else if (data.type === 'CHAT_MESSAGE') {
-        setChatMessages(prev => [...prev, data.message]);
-      }
-    };
-
-    ws.onclose = (ev) => {
-      if (ev?.code === 1008) clearStoredSession();
-      if (isActive) setError('Connection lost to game room.');
-    };
-
-    return () => {
-      isActive = false;
-      ws.close();
-    };
-  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
-
-  const dispatch = (action: unknown) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify(action));
-    }
-  };
-
-  const handleSendChat = (text: string) => {
-    wsRef.current?.send(JSON.stringify({ type: 'CHAT', text }));
-  };
-
-  const toastOverlay = (
-    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
-      {toasts.map(t => (
-        <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
-          {t.msg}
-        </div>
-      ))}
-    </div>
-  );
-
-  if (error) {
+  if (error || connectionError) {
     return (
       <div className="flex flex-col items-center justify-center gap-4 text-center">
-        <h2 className="text-2xl text-red-500 font-bold">{error}</h2>
+        <h2 className="text-2xl text-red-500 font-bold">{error || connectionError}</h2>
         <button onClick={onLeave} className="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded">
           Back to Lobby
         </button>
@@ -309,10 +258,24 @@ export function NightOfTheNinjaRoom({
 
   if (!state) {
     return (
-      <>
-        <div className="text-xl text-gray-400 animate-pulse">Loading Night of the Ninja...</div>
-        {toastOverlay}
-      </>
+      <RoomShell
+        reconnecting={reconnecting}
+        toasts={toasts}
+        eventLog={eventLog}
+        showEventLog={showEventLog}
+        onCloseEventLog={() => setShowEventLog(false)}
+        eventLogPosition="left"
+        showChat={false}
+        chatMessages={chatMessages}
+        onSendChat={sendChat}
+        onCloseChat={() => setShowChat(false)}
+        localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
+        localSenderRole={isSpectator ? 'spectator' : 'player'}
+      >
+        <div className="text-xl text-gray-400 animate-pulse">
+          {reconnecting ? 'Reconnecting...' : 'Loading Night of the Ninja...'}
+        </div>
+      </RoomShell>
     );
   }
 
@@ -426,7 +389,20 @@ export function NightOfTheNinjaRoom({
     : 'none';
 
   return (
-    <>
+    <RoomShell
+      reconnecting={reconnecting}
+      toasts={toasts}
+      eventLog={eventLog}
+      showEventLog={showEventLog}
+      onCloseEventLog={() => setShowEventLog(false)}
+      eventLogPosition="left"
+      showChat={showChat}
+      chatMessages={chatMessages}
+      onSendChat={sendChat}
+      onCloseChat={() => setShowChat(false)}
+      localSenderId={isSpectator ? spectatorId : myPlayerId}
+      localSenderRole={isSpectator ? 'spectator' : 'player'}
+    >
       <div className="w-full max-w-7xl flex flex-col gap-4 relative">
         {/* Top Bar */}
         <div className="bg-gray-800 border border-gray-700 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-xl">
@@ -844,40 +820,6 @@ export function NightOfTheNinjaRoom({
         </div>
       </div>
 
-      {/* Event Log Drawer */}
-      {showEventLog && (
-        <div className="fixed top-20 left-4 md:left-8 w-[calc(100vw-2rem)] sm:w-80 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden">
-          <div className="bg-gray-800 p-3 border-b border-gray-700 flex justify-between items-center">
-            <h3 className="font-bold text-gray-200">Event Log</h3>
-            <button onClick={() => setShowEventLog(false)} className="text-gray-400 hover:text-white text-xl leading-none">
-              &times;
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
-            {reversedEventLog.length === 0 ? (
-              <p className="text-gray-500 text-center py-4">No events yet.</p>
-            ) : (
-              reversedEventLog.map(entry => (
-                <div key={entry.id} className="border-b border-gray-800 pb-1.5 text-gray-200">
-                  <span className="text-gray-500 mr-1.5">[{entry.time}]</span>
-                  {entry.msg}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {showChat && (
-        <RoomChat
-          messages={chatMessages}
-          onSend={handleSendChat}
-          onClose={() => setShowChat(false)}
-          localSenderId={isSpectator ? spectatorId : myPlayerId}
-          localSenderRole={isSpectator ? 'spectator' : 'player'}
-        />
-      )}
-
       {showRules && <RulebookModal game="NIGHT_OF_THE_NINJA" onClose={() => setShowRules(false)} />}
 
       {state.status === 'FINISHED' && (
@@ -922,7 +864,6 @@ export function NightOfTheNinjaRoom({
         </div>
       )}
 
-      {toastOverlay}
-    </>
+    </RoomShell>
   );
 }

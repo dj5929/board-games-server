@@ -1,10 +1,11 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { AddressInfo } from 'node:net';
-import { buildApp, createTokenBucket } from '../src/server';
+import { buildApp, createTokenBucket, isWsOriginAllowed, WS_MAX_PAYLOAD_BYTES } from '../src/server';
 import { roomManager } from '../src/RoomManager';
+import { RedisStore } from '../src/RedisStore';
 
-const app = buildApp(false);
+const app = buildApp(false, { rateLimitMax: 10000 });
 let baseWsUrl = '';
 const liveSockets = new Set<WebSocket>();
 const createdRooms = new Set<string>();
@@ -377,7 +378,10 @@ describe('QA: WebSocket authentication, projections and anti-spoofing', () => {
 
     owner.ws.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'p4' }));
     await waitUntil(() => owner.messages.some(m => JSON.parse(m).type === 'ERROR'));
-    expect(owner.messages.map(m => JSON.parse(m)).find(f => f.type === 'ERROR').error).toBe('Invalid hot-seat viewer seat');
+    expect(owner.messages.map(m => JSON.parse(m)).find(f => f.type === 'ERROR')).toMatchObject({
+      error: 'Invalid hot-seat viewer seat',
+      code: 'INVALID_VIEWER',
+    });
 
     owner.ws.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'ghost' }));
     await waitUntil(() => owner.messages.filter(m => JSON.parse(m).type === 'ERROR').length >= 2);
@@ -398,7 +402,10 @@ describe('QA: WebSocket authentication, projections and anti-spoofing', () => {
     await waitUntil(() => p3Sock.messages.length >= 1);
     p3Sock.ws.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'p1' }));
     await waitUntil(() => p3Sock.messages.some(m => JSON.parse(m).type === 'ERROR'));
-    expect(p3Sock.messages.map(m => JSON.parse(m)).find(f => f.type === 'ERROR').error).toMatch(/only allowed for the hot-seat owner/);
+    expect(p3Sock.messages.map(m => JSON.parse(m)).find(f => f.type === 'ERROR')).toMatchObject({
+      error: expect.stringMatching(/only allowed for the hot-seat owner/),
+      code: 'FORBIDDEN',
+    });
 
     const before = JSON.stringify(roomManager.getRoom(body.roomId)!.getState());
     p3Sock.ws.send(JSON.stringify({ type: 'DRAFT_PICK', playerId: 'p1', cardId: p2Hand[0].id }));
@@ -470,8 +477,9 @@ describe('QA: WebSocket chat, history replay and token-bucket flood protection',
       return limited > 0 && chats + limited >= 30;
     });
     const parsed = p1.messages.map(m => JSON.parse(m));
-    const limited = parsed.filter(f => f.type === 'ERROR' && f.error === 'Rate limit exceeded');
-    expect(limited.length).toBeGreaterThan(0);
+    const out = parsed.filter(f => f.type === 'ERROR' && f.error === 'Rate limit exceeded');
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.every(f => f.code === 'RATE_LIMITED')).toBe(true);
     const chats = parsed.filter(f => f.type === 'CHAT_MESSAGE');
     expect(chats.length).toBeLessThan(30);
   });
@@ -520,5 +528,132 @@ describe('QA: WebSocket chat, history replay and token-bucket flood protection',
     } finally {
       Date.now = origNow;
     }
+  });
+});
+
+describe('QA: health probes, error codes, versions and WS hardening (Rules 15, 18, 21, 25)', () => {
+  it('serves /healthz and /readyz (Redis disabled fallback)', async () => {
+    const health = await app.inject({ method: 'GET', url: '/healthz' });
+    expect(health.statusCode).toBe(200);
+    expect(health.json()).toEqual({ status: 'ok' });
+
+    const ready = await app.inject({ method: 'GET', url: '/readyz' });
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json()).toEqual({ status: 'ok', redis: 'disabled' });
+  });
+
+  it('returns 503 from /readyz when Redis is configured and PING fails', async () => {
+    const previous = process.env.REDIS_URL;
+    process.env.REDIS_URL = 'redis://127.0.0.1:6399';
+    const pingSpy = vi.spyOn(RedisStore, 'ping').mockResolvedValue(false);
+    try {
+      const ready = await app.inject({ method: 'GET', url: '/readyz' });
+      expect(ready.statusCode).toBe(503);
+      expect(ready.json()).toEqual({ status: 'unavailable', redis: 'unavailable' });
+      expect(pingSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      pingSpy.mockRestore();
+      if (previous === undefined) delete process.env.REDIS_URL;
+      else process.env.REDIS_URL = previous;
+    }
+  });
+
+  it('pairs ERROR and ACTION_REJECTED frames with machine-readable codes (Rule 25)', async () => {
+    const body = await createRoom({ playerCount: 2 });
+    const p1 = openSocket(`${baseWsUrl}/rooms/${body.roomId}/ws?playerId=${body.playerId}&token=${body.sessionToken}`);
+    await waitForOpen(p1.ws);
+    await waitUntil(() => p1.messages.length >= 1);
+
+    p1.ws.send('{broken');
+    p1.ws.send(JSON.stringify({ type: 'ROLL_DICE' }));
+    p1.ws.send(JSON.stringify({ type: 'END_TURN', playerId: 'p1' }));
+    p1.ws.send(JSON.stringify({ type: 'CHAT', text: '   ' }));
+
+    await waitUntil(() => {
+      const frames = p1.messages.map(m => JSON.parse(m));
+      return frames.some(f => f.type === 'ACTION_REJECTED')
+        && frames.filter(f => f.type === 'ERROR').length >= 3;
+    });
+    const frames = p1.messages.map(m => JSON.parse(m));
+    expect(frames.find(f => f.type === 'ERROR' && f.code === 'INVALID_PAYLOAD')).toMatchObject({ error: 'Invalid payload' });
+    expect(frames.find(f => f.type === 'ERROR' && f.code === 'INVALID_SCHEMA')).toMatchObject({ error: 'Invalid payload' });
+    expect(frames.find(f => f.type === 'ERROR' && f.code === 'INVALID_MESSAGE')).toMatchObject({ error: 'Invalid message' });
+    expect(frames.find(f => f.type === 'ACTION_REJECTED')).toMatchObject({
+      error: 'INVALID_ACTION',
+      code: 'INVALID_ACTION',
+    });
+  });
+
+  it('sends stateVersion and rejects stale expectedVersion / duplicate clientSeq over WS (Rule 15)', async () => {
+    const body = await createRoom({ playerCount: 2 });
+    const p1 = openSocket(`${baseWsUrl}/rooms/${body.roomId}/ws?playerId=${body.playerId}&token=${body.sessionToken}`);
+    await waitForOpen(p1.ws);
+    await waitUntil(() => p1.messages.length >= 1);
+    const initial = JSON.parse(p1.messages[0]!);
+    expect(initial.type).toBe('STATE_UPDATE');
+    expect(initial.stateVersion).toBe(0);
+
+    p1.ws.send(JSON.stringify({ type: 'ROLL_DICE', playerId: 'p1', expectedVersion: 0, clientSeq: 1 }));
+    await waitUntil(() => p1.messages.some(m => {
+      const f = JSON.parse(m);
+      return f.type === 'STATE_UPDATE' && f.stateVersion === 1;
+    }));
+    expect(p1.messages.map(m => JSON.parse(m)).some(m => m.type === 'ACTION_REJECTED')).toBe(false);
+
+    // Even if END_TURN would be legal after the roll, a stale version must reject.
+    p1.ws.send(JSON.stringify({ type: 'END_TURN', playerId: 'p1', expectedVersion: 0 }));
+    await waitUntil(() => p1.messages.some(m => {
+      const f = JSON.parse(m);
+      return f.type === 'ACTION_REJECTED' && f.code === 'STALE_VERSION';
+    }));
+
+    // Duplicate clientSeq is also rejected idempotently.
+    p1.ws.send(JSON.stringify({ type: 'END_TURN', playerId: 'p1', expectedVersion: 1, clientSeq: 1 }));
+    await waitUntil(() => p1.messages.filter(m => {
+      const f = JSON.parse(m);
+      return f.type === 'ACTION_REJECTED' && f.code === 'STALE_VERSION';
+    }).length >= 2);
+    const latestState = p1.messages.map(m => JSON.parse(m)).filter(f => f.type === 'STATE_UPDATE').at(-1);
+    expect(latestState.stateVersion).toBe(1);
+  });
+
+  it('validates WS Origin against CORS_ORIGIN and rejects disallowed upgrades (Rule 21)', async () => {
+    expect(isWsOriginAllowed(undefined)).toBe(true);
+    expect(isWsOriginAllowed('http://localhost:5173')).toBe(true);
+    expect(isWsOriginAllowed('http://evil.example')).toBe(false);
+    expect(isWsOriginAllowed('http://anything.example', ['*'])).toBe(true);
+
+    const body = await createRoom({ playerCount: 2 });
+    const status = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(
+        `${baseWsUrl}/rooms/${body.roomId}/ws?playerId=${body.playerId}&token=${body.sessionToken}`,
+        { headers: { Origin: 'http://evil.example' } }
+      );
+      const timer = setTimeout(() => reject(new Error('Timed out waiting for rejected upgrade')), 5000);
+      ws.on('unexpected-response', (_req, res) => {
+        clearTimeout(timer);
+        resolve(res.statusCode ?? 0);
+        res.resume();
+        ws.terminate();
+      });
+      ws.on('open', () => {
+        clearTimeout(timer);
+        ws.terminate();
+        reject(new Error('Disallowed origin unexpectedly connected'));
+      });
+      ws.on('error', () => {});
+    });
+    expect(status).toBe(403);
+  });
+
+  it('enforces the maxPayload frame cap with a 1009 close (Rule 21)', async () => {
+    const body = await createRoom({ playerCount: 2 });
+    const p1 = openSocket(`${baseWsUrl}/rooms/${body.roomId}/ws?playerId=${body.playerId}&token=${body.sessionToken}`);
+    await waitForOpen(p1.ws);
+    await waitUntil(() => p1.messages.length >= 1);
+    const closed = waitForClose(p1.ws);
+    p1.ws.send('x'.repeat(WS_MAX_PAYLOAD_BYTES + 1024));
+    const { code } = await closed;
+    expect(code).toBe(1009);
   });
 });
