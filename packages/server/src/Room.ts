@@ -595,7 +595,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.turnStartedAt = Date.now();
     this.saveState();
     if (result.data.events.length > 0) {
-      this.broadcastState(false);
+      this.broadcastState(false, result.data.events);
       this.broadcastEvents(result.data.events);
     } else {
       this.broadcastState(true);
@@ -737,11 +737,17 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
   }
 
-  private broadcastState(publishToPubSub = true) {
+  private broadcastState(
+    publishToPubSub = true,
+    events: E[] = []
+  ): void {
     const timer = this.timerMeta();
     this.deliverStateToConnections(timer);
+
     if (publishToPubSub && this.pubsub) {
-      this.pubsub.publish(this.id, { state: this.state, timer, stateVersion: this.stateVersion });
+      const pubPayload: any = { state: this.state, timer, stateVersion: this.stateVersion };
+      if (events.length > 0) pubPayload.events = events;
+      this.pubsub.publish(this.id, pubPayload);
     }
   }
 

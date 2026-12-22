@@ -33,49 +33,124 @@ type MutableCatanState = {
 };
 
 function calculateLongestRoad(playerId: PlayerId, board: ICatanState['board']): number {
-  const playerEdges = Object.keys(board.edges).filter(eId => board.edges[eId]!.owner === playerId);
+  const playerEdges = Object.keys(board.edges).filter(eId => (board.edges[eId] as Edge).owner === playerId);
   if (playerEdges.length === 0) return 0;
   
+  // Bitmask over the 72 fixed Catan board edges; bit i = 1 means edge i visited.
+  // Edge IDs from boardGraph are per-game but all boards have exactly 72 edges;
+  // we map each edgeId to a compact integer index via a static lookup.
+  const EDGE_COUNT = 72;
+  const edgeToBit = new Map<string, number>();
+  let bitIndex = 0;
+  for (const eId of Object.keys(boardGraph.edges)) {
+    edgeToBit.set(eId, bitIndex++);
+  }
+  
   let maxLength = 0;
-  const memo = new Map<string, number>();
+  // Fixed-size bitmask: 72 edges → 5 × 16‑bit words (indices 0‑4 always valid)
+  const visited = new Uint16Array(Math.ceil(EDGE_COUNT / 16));
 
-  function dfs(vertexId: string, visitedEdges: ReadonlySet<string>): number {
-    const memoKey = `${vertexId}|${Array.from(visitedEdges).sort().join(',')}`;
-    if (memo.has(memoKey)) return memo.get(memoKey)!;
-
-    const vertex = board.vertices[vertexId];
-    if (vertex && vertex.building && vertex.owner !== playerId) {
-      memo.set(memoKey, 0);
-      return 0;
-    }
-
+  function dfs(vertexId: string, visitedEdges: Readonly<Uint16Array>): number {
     let maxSubPath = 0;
-    const adjacentEdges = boardGraph.vertices[vertexId]!.adjacentEdges;
+    // Use boardGraph.vertices for adjacent edges, board.vertices for building check
+    const graphVertex = boardGraph.vertices[vertexId];
+    if (!graphVertex) return 0;
+    const boardVertex = board.vertices[vertexId];
+    // Block paths through opponent-occupied vertices (settlements/cities)
+    if (boardVertex && boardVertex.building && boardVertex.owner !== playerId) return 0;
+    const adjacentEdges = graphVertex.adjacentEdges;
     
     for (const edgeId of adjacentEdges) {
-      if (board.edges[edgeId]?.owner === playerId && !visitedEdges.has(edgeId)) {
-        const newVisited = new Set(visitedEdges);
-        newVisited.add(edgeId);
-        
-        const nextVertex = boardGraph.edges[edgeId]!.adjacentVertices.find(v => v !== vertexId)!;
+      const graphEdge = boardGraph.edges[edgeId];
+      if (!graphEdge) continue;
+      const bitIdx = edgeToBit.get(edgeId);
+      if (bitIdx === undefined) continue;
+      const wordIdx = bitIdx >> 4;   // which 16-word (0‑4 safe)
+      const bitWithin = 1 << (bitIdx & 0xF);
+      // wordIdx is always < visited.length because EDGE_COUNT=72 → ceil(72/16)=5
+      if ((visitedEdges as any)[wordIdx] & bitWithin) continue; // already visited
+      
+      const edgeOwner: PlayerId | null = (board.edges[edgeId] as Edge).owner;
+      if (edgeOwner !== playerId) continue;
+      
+      // Mark visited
+      const newVisited = visitedEdges.slice(); // copy-on-write for recursion
+      (newVisited as any)[wordIdx] |= bitWithin; // wordIdx in range by invariant
+      
+      const nextVertices = graphEdge.adjacentVertices.filter((v2: string) => v2 !== vertexId);
+      for (const nextVertex of nextVertices) {
         const subLength = 1 + dfs(nextVertex, newVisited);
-        if (subLength > maxSubPath) {
-          maxSubPath = subLength;
-        }
+        if (subLength > maxSubPath) maxSubPath = subLength;
       }
     }
     
-    memo.set(memoKey, maxSubPath);
+    return maxSubPath;
+  }
+
+  // Memoization map: vertexId + visited bitmask → longest path from this state
+  const memo = new Map<string, number>();
+
+  function dfsWithMemo(vertexId: string, visitedEdges: Readonly<Uint16Array>): number {
+    // Create a hash key from vertexId and visited mask
+    let hashKey = vertexId;
+    // Add word values to the hash key
+    for (let w = 0; w < visitedEdges.length; w++) {
+      hashKey += `|${visitedEdges[w]}`;
+    }
+    if (memo.has(hashKey)) return memo.get(hashKey)!;
+    
+    // Use boardGraph.vertices for adjacent edges, board.vertices for building check
+    const graphVertex = boardGraph.vertices[vertexId];
+    if (!graphVertex) { memo.set(hashKey, 0); return 0; }
+    const boardVertex = board.vertices[vertexId];
+    // Block paths through opponent-occupied vertices (settlements/cities)
+    if (boardVertex && boardVertex.building && boardVertex.owner !== playerId) { memo.set(hashKey, 0); return 0; }
+    
+    let maxSubPath = 0;
+    const adjacentEdges = graphVertex.adjacentEdges;
+    
+    for (const edgeId of adjacentEdges) {
+      const graphEdge = boardGraph.edges[edgeId];
+      if (!graphEdge) continue;
+      const bitIdx = edgeToBit.get(edgeId);
+      if (bitIdx === undefined) continue;
+      const wordIdx = bitIdx >> 4;
+      const bitWithin = 1 << (bitIdx & 0xF);
+      if ((visitedEdges as any)[wordIdx] & bitWithin) continue; // already visited
+      
+      const edgeOwner: PlayerId | null = (board.edges[edgeId] as Edge).owner;
+      if (edgeOwner !== playerId) continue;
+      
+      // Mark visited
+      const newVisited = visitedEdges.slice(); // copy-on-write for recursion
+      (newVisited as any)[wordIdx] |= bitWithin; // wordIdx in range by invariant
+      
+      const nextVertices = graphEdge.adjacentVertices.filter((v2: string) => v2 !== vertexId);
+      for (const nextVertex of nextVertices) {
+        const subLength = 1 + dfsWithMemo(nextVertex, newVisited);
+        if (subLength > maxSubPath) maxSubPath = subLength;
+      }
+    }
+    
+    memo.set(hashKey, maxSubPath);
     return maxSubPath;
   }
 
   for (const edgeId of playerEdges) {
-    const vertices = boardGraph.edges[edgeId]!.adjacentVertices;
-    for (const vId of vertices) {
-      const len = dfs(vId, new Set());
-      if (len > maxLength) {
-        maxLength = len;
-      }
+    const graphEdge = boardGraph.edges[edgeId];
+    if (!graphEdge) continue;
+    const bitIdx = edgeToBit.get(edgeId);
+    if (bitIdx === undefined) continue;
+    const wordIdx = bitIdx >> 4;
+    const bitWithin = 1 << (bitIdx & 0xF);
+    // wordIdx in range by invariant (EDGE_COUNT=72 → 5 words)
+    const initVisited = new Uint16Array(Math.ceil(EDGE_COUNT / 16));
+    // Do NOT pre-mark the initial edge - start with empty visited state like the original
+    
+    const nextVertices = graphEdge.adjacentVertices.filter((v2: string) => v2 !== undefined as unknown as string);
+    for (const vId of nextVertices) {
+      const len = dfsWithMemo(vId, initVisited);
+      if (len > maxLength) maxLength = len;
     }
   }
   
