@@ -15,7 +15,7 @@ body {
   transition: transform 1s cubic-bezier(0.25, 1, 0.5, 1);
 }
 .dice-rolling {
-  animation: dice-rolling 1.5s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+  animation: dice-rolling 0.8s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
 }
 @keyframes dice-rolling {
   0% { transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg); }

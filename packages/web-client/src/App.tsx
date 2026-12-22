@@ -1,21 +1,16 @@
-import { lazy, Suspense, useState } from 'react';
-import type { GameType } from '@packages/engine-core';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { AudioToggle } from './components/AudioToggle';
+import { loadStoredSession, saveStoredSession, type GameConfig } from './utils/session';
 
 const Lobby = lazy(() => import('./components/Lobby').then(m => ({ default: m.Lobby })));
 const GameRoom = lazy(() => import('./components/GameRoom').then(m => ({ default: m.GameRoom })));
 const CatanRoom = lazy(() => import('./components/CatanRoom').then(m => ({ default: m.CatanRoom })));
 const ScotlandYardRoom = lazy(() => import('./components/ScotlandYardRoom').then(m => ({ default: m.ScotlandYardRoom })));
 const NightOfTheNinjaRoom = lazy(() => import('./components/NightOfTheNinjaRoom').then(m => ({ default: m.NightOfTheNinjaRoom })));
+const CluedoRoom = lazy(() => import('./components/CluedoRoom').then(m => ({ default: m.CluedoRoom })));
+const TicketToRideRoom = lazy(() => import('./components/TicketToRideRoom').then(m => ({ default: m.TicketToRideRoom })));
 
-interface GameConfig {
-  roomId: string;
-  localPlayerIds: string[];
-  gameType: GameType;
-  sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
-}
+const SPECTATOR_PLAYER_IDS: string[] = [];
 
 function LoadingFallback() {
   return (
@@ -26,7 +21,16 @@ function LoadingFallback() {
 }
 
 function App() {
-  const [gameConfig, setGameConfig] = useState<GameConfig | null>(null);
+  const [gameConfig, setGameConfig] = useState<GameConfig | null>(() => loadStoredSession());
+
+  useEffect(() => {
+    saveStoredSession(gameConfig);
+  }, [gameConfig]);
+
+  const handleLeave = useCallback(() => {
+    saveStoredSession(null);
+    setGameConfig(null);
+  }, []);
 
   const roomProps = gameConfig ? {
     roomId: gameConfig.roomId,
@@ -34,18 +38,18 @@ function App() {
     sessionToken: gameConfig.sessionToken,
     spectatorId: gameConfig.spectatorId,
     roomCode: gameConfig.roomCode,
-    onLeave: () => setGameConfig(null)
+    onLeave: handleLeave
   } : null;
 
   return (
     <div className="min-h-screen bg-gray-900 text-white flex flex-col">
       <AudioToggle />
-      <main className="flex-1 flex flex-col items-center justify-center p-6">
+      <main className="flex-1 flex flex-col items-center justify-center p-2 sm:p-4 md:p-6">
         <Suspense fallback={<LoadingFallback />}>
           {!gameConfig || !roomProps ? (
             <Lobby
               onJoinRoom={(roomId, localPlayerIds, gameType, sessionToken, roomCode) => setGameConfig({ roomId, localPlayerIds, gameType, sessionToken, roomCode })}
-              onSpectate={(roomId, gameType, spectatorId, token, roomCode) => setGameConfig({ roomId, localPlayerIds: [], gameType, sessionToken: token, spectatorId, roomCode })}
+              onSpectate={(roomId, gameType, spectatorId, token, roomCode) => setGameConfig({ roomId, localPlayerIds: SPECTATOR_PLAYER_IDS, gameType, sessionToken: token, spectatorId, roomCode })}
             />
           ) : (
             gameConfig.gameType === 'monopoly' ?
@@ -54,6 +58,10 @@ function App() {
               <CatanRoom {...roomProps} /> :
             gameConfig.gameType === 'scotland-yard' ?
               <ScotlandYardRoom {...roomProps} /> :
+            gameConfig.gameType === 'cluedo' ?
+              <CluedoRoom {...roomProps} /> :
+            gameConfig.gameType === 'ticket-to-ride' ?
+              <TicketToRideRoom {...roomProps} /> :
               <NightOfTheNinjaRoom {...roomProps} />
           )}
         </Suspense>

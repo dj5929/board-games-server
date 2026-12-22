@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { GAME_CONFIGS, type GameType } from '@packages/engine-core';
 import { inviteLink, copyText } from '../utils/invite';
 
@@ -28,6 +28,8 @@ const GAME_BADGE: Record<GameType, { bg: string; initial: string }> = {
   'catan': { bg: 'bg-orange-600', initial: 'C' },
   'scotland-yard': { bg: 'bg-green-700', initial: 'SY' },
   'night-of-the-ninja': { bg: 'bg-red-700', initial: 'NN' },
+  'cluedo': { bg: 'bg-amber-700', initial: 'CL' },
+  'ticket-to-ride': { bg: 'bg-emerald-700', initial: 'TR' },
 };
 
 interface Props {
@@ -48,6 +50,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
   const [isPublic, setIsPublic] = useState(true);
   const [roomFilter, setRoomFilter] = useState<'all' | GameType>('all');
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -72,12 +75,31 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
       }
     };
     load();
-    const interval = setInterval(load, ROOM_POLL_MS);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      load();
+    }, ROOM_POLL_MS);
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        load();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
     return () => {
       cancelled = true;
       clearInterval(interval);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
     };
   }, [roomFilter]);
+
+  const visibleRooms = useMemo(
+    () => (roomFilter === 'all' ? rooms : rooms.filter(r => r.gameType === roomFilter)),
+    [rooms, roomFilter]
+  );
 
   // Invite deep links (`?join=<CODE>` / `?watch=<CODE>`) auto-join or auto-watch
   // the target room on load, then strip the query params so a refresh or bookmark
@@ -108,6 +130,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
   };
 
   const requestJoin = async (targetId: string) => {
+    setErrorMessage(null);
     setIsLoading(true);
     try {
       const res = await fetch(`${API_URL}/rooms/${encodeURIComponent(targetId)}/join`, { method: 'POST' });
@@ -120,12 +143,13 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
       }
     } catch (e: any) {
       console.error(e);
-      alert(e.message || 'Failed to join room');
+      setErrorMessage(e.message || 'Failed to join room');
     }
     setIsLoading(false);
   };
 
   const requestSpectate = async (targetId: string) => {
+    setErrorMessage(null);
     setIsSpectating(true);
     try {
       const res = await fetch(`${API_URL}/rooms/${encodeURIComponent(targetId)}/spectate`, { method: 'POST' });
@@ -137,12 +161,13 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
       }
     } catch (e: any) {
       console.error(e);
-      alert(e.message || 'Failed to watch room');
+      setErrorMessage(e.message || 'Failed to watch room');
     }
     setIsSpectating(false);
   };
 
   const handleCreate = async () => {
+    setErrorMessage(null);
     setIsLoading(true);
     try {
       // Bots always occupy the tail seats (pN, pN-1, ...); p1 stays human.
@@ -159,7 +184,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
       }
     } catch (e) {
       console.error(e);
-      alert('Failed to create room. Is the server running?');
+      setErrorMessage('Failed to create room. Is the server running?');
     }
     setIsLoading(false);
   };
@@ -184,6 +209,23 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
     <div className="w-full max-w-xl bg-gray-800 p-8 rounded-2xl shadow-xl border border-gray-700 flex flex-col gap-6">
       <h2 className="text-2xl font-bold text-center">Welcome to the Lobby</h2>
 
+      {errorMessage && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 bg-red-950/70 border border-red-700 text-red-200 px-4 py-2.5 rounded-xl text-sm"
+        >
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => setErrorMessage(null)}
+            aria-label="Dismiss error"
+            className="text-red-300 hover:text-white font-bold leading-none"
+          >
+            &times;
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 p-4 bg-gray-900 rounded-xl border border-gray-700">
         <label className="text-sm font-semibold text-gray-400 uppercase tracking-wider">Game Mode</label>
         <div className="flex gap-2">
@@ -205,7 +247,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
         </p>
 
         <label className="text-sm font-semibold text-gray-400 uppercase tracking-wider mt-2">Game</label>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <button
             onClick={() => selectGameType('monopoly')}
             aria-label="Select Monopoly"
@@ -234,8 +276,22 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
           >
             Night of the Ninja
           </button>
+          <button
+            onClick={() => selectGameType('cluedo')}
+            aria-label="Select Cluedo"
+            className={`py-2 px-2 rounded-lg font-medium text-sm transition-colors ${gameType === 'cluedo' ? 'bg-amber-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
+          >
+            Cluedo
+          </button>
+          <button
+            onClick={() => selectGameType('ticket-to-ride')}
+            aria-label="Select Ticket to Ride"
+            className={`py-2 px-2 rounded-lg font-medium text-sm transition-colors ${gameType === 'ticket-to-ride' ? 'bg-emerald-700 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
+          >
+            Ticket to Ride
+          </button>
         </div>
-        {gameType === 'night-of-the-ninja' && mode === 'local' && botCount < playerCount - 1 && (
+        {(gameType === 'scotland-yard' || gameType === 'night-of-the-ninja' || gameType === 'cluedo' || gameType === 'ticket-to-ride') && mode === 'local' && botCount < playerCount - 1 && (
           <p className="text-xs text-amber-400/90">
             Hot Seat uses a pass-the-device privacy screen between human turns, or fill remaining seats with Computer bots.
           </p>
@@ -300,10 +356,10 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
       <div className="flex flex-col gap-3 p-4 bg-gray-900 rounded-xl border border-gray-700">
         <div className="flex items-center justify-between">
           <span className="text-sm font-semibold text-gray-400 uppercase tracking-wider">Open Rooms</span>
-          <span className="text-xs text-gray-500">{rooms.length} live</span>
+          <span className="text-xs text-gray-500">{visibleRooms.length} live</span>
         </div>
         <div className="flex gap-1.5 flex-wrap" aria-label="Filter public rooms by game">
-          {(['all', 'monopoly', 'catan', 'scotland-yard', 'night-of-the-ninja'] as const).map((type) => {
+          {(['all', 'monopoly', 'catan', 'scotland-yard', 'night-of-the-ninja', 'cluedo', 'ticket-to-ride'] as const).map((type) => {
             const active = roomFilter === type;
             return (
               <button
@@ -325,7 +381,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
             );
           })}
         </div>
-        {rooms.length === 0 ? (
+        {visibleRooms.length === 0 ? (
           <p className="text-xs text-gray-500">
             {roomFilter === 'all'
               ? 'No public rooms right now. Create one above to appear here.'
@@ -333,7 +389,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
           </p>
         ) : (
           <ul className="flex flex-col gap-2 max-h-72 overflow-y-auto pr-1">
-            {rooms.map((room) => {
+            {visibleRooms.map((room) => {
               const badge = GAME_BADGE[room.gameType] ?? GAME_BADGE.monopoly;
               const statusTone =
                 room.status === 'LOBBY'

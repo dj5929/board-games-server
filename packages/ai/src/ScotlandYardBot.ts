@@ -14,6 +14,61 @@ const DOUBLE_MOVE_GAIN = 0.8;
 interface Move { target: number; transport: TransportType; }
 interface ScoredMove extends Move { score: number; }
 
+const ALL_NODES = Object.keys(scotlandYardGraph).map(Number);
+const MAX_NODE_ID = ALL_NODES.reduce((max, n) => (n > max ? n : max), 0);
+const STRIDE = MAX_NODE_ID + 1;
+const INF_DIST = 255;
+
+/** Precomputed unique neighbor lists per node (across all transports) for fast BFS & connectivity. */
+const ALL_NEIGHBORS: ReadonlyArray<readonly number[]> = (() => {
+  const arr: number[][] = Array.from({ length: STRIDE }, () => []);
+  for (const s of ALL_NODES) {
+    const n = scotlandYardGraph[s]!;
+    const merged = new Set<number>([...n.taxi, ...n.bus, ...n.underground, ...n.secret]);
+    arr[s] = Array.from(merged);
+  }
+  return arr;
+})();
+
+const CONNECTIVITY_COUNT: ReadonlyArray<number> = (() => {
+  const arr = new Array<number>(STRIDE).fill(0);
+  for (const s of ALL_NODES) {
+    const n = scotlandYardGraph[s]!;
+    arr[s] = n.taxi.length + n.bus.length + n.underground.length + n.secret.length;
+  }
+  return arr;
+})();
+
+/** Lazily-built all-pairs shortest-path matrix (directed hop distances). */
+let apspMatrix: Uint8Array | null = null;
+
+function getApspMatrix(): Uint8Array {
+  if (apspMatrix) return apspMatrix;
+  const matrix = new Uint8Array(STRIDE * STRIDE);
+  matrix.fill(INF_DIST);
+  const queue = new Int16Array(STRIDE);
+
+  for (const start of ALL_NODES) {
+    const rowOffset = start * STRIDE;
+    matrix[rowOffset + start] = 0;
+    let head = 0;
+    let tail = 0;
+    queue[tail++] = start;
+    while (head < tail) {
+      const cur = queue[head++]!;
+      const nextDist = matrix[rowOffset + cur]! + 1;
+      for (const dest of ALL_NEIGHBORS[cur]!) {
+        if (matrix[rowOffset + dest] === INF_DIST) {
+          matrix[rowOffset + dest] = nextDist;
+          queue[tail++] = dest;
+        }
+      }
+    }
+  }
+  apspMatrix = matrix;
+  return matrix;
+}
+
 function neighbors(node: number, transport: TransportType): number[] {
   const n = scotlandYardGraph[node];
   if (!n) return [];
@@ -23,25 +78,54 @@ function neighbors(node: number, transport: TransportType): number[] {
 
 /** Hop distances (any transport) from every node to the nearest source node. */
 function distanceToSetMap(sources: Iterable<number>): ReadonlyMap<number, number> {
+  const srcList = Array.isArray(sources) ? sources : Array.from(sources);
   const dist = new Map<number, number>();
-  const queue: number[] = [];
-  for (const s of sources) {
-    if (!dist.has(s)) {
-      dist.set(s, 0);
-      queue.push(s);
-    }
-  }
-  for (let i = 0; i < queue.length; i++) {
-    const cur = queue[i]!;
-    const d = dist.get(cur)!;
-    for (const t of TICKET_ORDER) {
-      for (const dest of neighbors(cur, t)) {
-        if (!dist.has(dest)) {
-          dist.set(dest, d + 1);
-          queue.push(dest);
-        }
+
+  if (srcList.length === 0) return dist;
+
+  // Fast path: when source count is small (e.g. detectives or revealed Mr. X),
+  // read directly from the precomputed APSP matrix with zero queue traversal.
+  if (srcList.length <= 16) {
+    const matrix = getApspMatrix();
+    for (const target of ALL_NODES) {
+      let best = INF_DIST;
+      for (let i = 0; i < srcList.length; i++) {
+        const s = srcList[i]!;
+        if (s < 0 || s >= STRIDE) continue;
+        const d = matrix[s * STRIDE + target]!;
+        if (d < best) best = d;
+      }
+      if (best !== INF_DIST) {
+        dist.set(target, best);
       }
     }
+    return dist;
+  }
+
+  // Fallback for wide hidden-Mr.-X sets: flat typed-array BFS.
+  const dArr = new Uint8Array(STRIDE);
+  dArr.fill(INF_DIST);
+  const queue = new Int16Array(STRIDE);
+  let head = 0;
+  let tail = 0;
+  for (const s of srcList) {
+    if (s >= 0 && s < STRIDE && dArr[s] === INF_DIST) {
+      dArr[s] = 0;
+      queue[tail++] = s;
+    }
+  }
+  while (head < tail) {
+    const cur = queue[head++]!;
+    const nextDist = dArr[cur]! + 1;
+    for (const dest of ALL_NEIGHBORS[cur]!) {
+      if (dArr[dest] === INF_DIST) {
+        dArr[dest] = nextDist;
+        queue[tail++] = dest;
+      }
+    }
+  }
+  for (const n of ALL_NODES) {
+    if (dArr[n] !== INF_DIST) dist.set(n, dArr[n]!);
   }
   return dist;
 }
@@ -116,7 +200,7 @@ export class ScotlandYardBot implements IBotStrategy<ScotlandYardState, Scotland
       return distanceToSetMap([known]);
     }
     // Hidden: chase the set of nodes Mr. X could currently occupy given his log.
-    let possible = new Set(Object.keys(scotlandYardGraph).map(Number));
+    let possible = new Set(ALL_NODES);
     for (const t of state.mrXLog) {
       const next = new Set<number>();
       for (const pos of possible) {
@@ -129,8 +213,14 @@ export class ScotlandYardBot implements IBotStrategy<ScotlandYardState, Scotland
     return distanceToSetMap(possible);
   }
 
-  private bestMrXMove(state: ScotlandYardState, player: ScotlandYardPlayer): ScoredMove | null {
-    const detectiveDist = distanceToSetMap(state.players.filter(p => p.role === 'DETECTIVE').map(p => p.position));
+  private bestMrXMove(
+    state: ScotlandYardState,
+    player: ScotlandYardPlayer,
+    precomputedDetectiveDist?: ReadonlyMap<number, number>
+  ): ScoredMove | null {
+    const detectiveDist =
+      precomputedDetectiveDist ??
+      distanceToSetMap(state.players.filter(p => p.role === 'DETECTIVE').map(p => p.position));
     const revealTurn = state.mrXRevealedTurns.includes(state.mrXLog.length);
 
     let best: ScoredMove | null = null;
@@ -138,7 +228,7 @@ export class ScotlandYardBot implements IBotStrategy<ScotlandYardState, Scotland
       if ((player.tickets[t] ?? 0) <= 0) continue;
       for (const target of neighbors(player.position, t)) {
         const score = (detectiveDist.get(target) ?? 0) + TICKET_RANK[t] * 0.15
-          + (revealTurn ? this.connectivity(target) / 100 : 0);
+          + (revealTurn ? (CONNECTIVITY_COUNT[target] ?? 0) / 100 : 0);
         if (!best || this.betterMrX(score, target, best)) {
           best = { target, transport: t, score };
         }
@@ -153,12 +243,6 @@ export class ScotlandYardBot implements IBotStrategy<ScotlandYardState, Scotland
     return false;
   }
 
-  private connectivity(node: number): number {
-    let count = 0;
-    for (const t of TICKET_ORDER) count += neighbors(node, t).length;
-    return count;
-  }
-
   /** Greedy two-leg escape: only selected when it beats the single move. */
   private bestEnabledMrXDouble(state: ScotlandYardState, player: ScotlandYardPlayer): { move1: Move; move2: Move } | null {
     if ((player.tickets.double ?? 0) <= 0) return null;
@@ -166,8 +250,8 @@ export class ScotlandYardBot implements IBotStrategy<ScotlandYardState, Scotland
     const nextLogLengths = [state.mrXLog.length + 1, state.mrXLog.length + 2];
     if (nextLogLengths.some(n => state.mrXRevealedTurns.includes(n))) return null;
 
-    const single = this.bestMrXMove(state, player);
     const detectiveDist = distanceToSetMap(state.players.filter(p => p.role === 'DETECTIVE').map(p => p.position));
+    const single = this.bestMrXMove(state, player, detectiveDist);
 
     let best: { move1: Move; move2: Move; score: number } | null = null;
     const legs1 = this.legalMoves(state, player);

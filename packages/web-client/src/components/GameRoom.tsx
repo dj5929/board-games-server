@@ -12,6 +12,7 @@ import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
 import { RoomChat, type ChatMessage } from './RoomChat';
 import { RoomInvite } from './RoomInvite';
 import { useToasts } from '../hooks/useToasts';
+import { clearStoredSession } from '../utils/session';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 const WS_URL = API_URL.replace(/^http/, 'ws');
@@ -45,20 +46,23 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
   const [showTradeManager, setShowTradeManager] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [diceRoll, setDiceRoll] = useState<{dice1: number, dice2: number} | null>(null);
-  const [isAnimating, setIsAnimating] = useState(false);
   const [turnTimer, setTurnTimer] = useState<TurnTimerMeta | undefined>(undefined);
   const [spectatorCount, setSpectatorCount] = useState(0);
   const isSpectator = !!spectatorId;
   const wsRef = useRef<WebSocket | null>(null);
-  const pendingStateRef = useRef<IMonopolyState | null>(null);
-  const stateTimerRef = useRef<number | null>(null);
+  const localPlayerIdsKey = localPlayerIds.join(',');
+  const stableLocalPlayerIds = useMemo(
+    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
+    [localPlayerIdsKey]
+  );
 
   useEffect(() => {
     let isActive = true;
+    const primaryPlayerId = stableLocalPlayerIds[0];
     const ws = new WebSocket(
       isSpectator
         ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${localPlayerIds[0]}&token=${sessionToken}`
+        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
     );
     wsRef.current = ws;
 
@@ -67,95 +71,57 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
       if (data.type === 'STATE_UPDATE') {
         setTurnTimer(data.timer);
         setSpectatorCount(data.spectatorCount ?? 0);
-        pendingStateRef.current = data.state;
-        if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
-        // Default commit delay to allow EVENTS to arrive and optionally extend the delay
-        stateTimerRef.current = window.setTimeout(() => {
-          setState(pendingStateRef.current);
-          pendingStateRef.current = null;
-        }, 50);
+        setState(data.state);
       } else if (data.type === 'EVENTS') {
-        const processEvents = (events: any[]) => {
-          const newEvents: EventLogEntry[] = [];
-          events.forEach((ev: any) => {
-            let msg = '';
-            if (ev.type === 'TURN_TIMED_OUT') {
-              msg = `${ev.playerId} ran out of time. Turn passed to ${ev.nextPlayerId}.`;
-              SoundEngine.playTurnChime();
-            } else if (ev.type === 'PROPERTY_BOUGHT') {
-              const space = BOARD_SPACES.find(s => s.id === ev.propertyId);
-              msg = `${ev.playerId} bought ${space?.name} for $${ev.price}`;
-              SoundEngine.playCashRegister();
-            } else if (ev.type === 'RENT_PAID') {
-              msg = `${ev.fromPlayerId} paid $${ev.amount} rent to ${ev.toPlayerId}`;
-              SoundEngine.playCashRegister();
-            } else if (ev.type === 'PASSED_GO') {
-              msg = `${ev.playerId} passed GO and collected $${ev.amount}!`;
-              SoundEngine.playCashRegister();
-            } else if (ev.type === 'TAX_PAID') {
-              msg = `${ev.playerId} paid $${ev.amount} for ${ev.taxName}.`;
-              SoundEngine.playCashRegister();
-            } else if (ev.type === 'WENT_TO_JAIL') {
-              msg = `${ev.playerId} went to Jail! (${ev.reason})`;
-              SoundEngine.playJailBars();
-            } else if (ev.type === 'GAME_RESTARTED') {
-              msg = `The game was restarted.`;
-              setSelectedPropertyId(null);
-              setEventLog([]);
-              setShowTradeManager(false);
-              setShowRestartConfirm(false);
-              setDrawnCard(null);
-            } else if (ev.type === 'DICE_ROLLED') {
-              const space = BOARD_SPACES.find(s => s.id === BOARD_SPACES[ev.position]?.id);
-              msg = `${ev.playerId} rolled a ${ev.dice1 + ev.dice2} and landed on ${space?.name}.`;
-              SoundEngine.playDiceRoll();
-              setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
-              setIsAnimating(true);
-              
-              // Extend the state commit timer so the board doesn't update until dice finishes
-              if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
-              stateTimerRef.current = window.setTimeout(() => {
-                if (pendingStateRef.current) {
-                  setState(pendingStateRef.current);
-                  pendingStateRef.current = null;
-                }
-              }, 1500);
-
-              setTimeout(() => {
-                setIsAnimating(false);
-              }, 1500 + (ev.dice1 + ev.dice2) * 200); // Wait for dice to roll and token to move
-            } else if (ev.type === 'CARD_DRAWN') {
-              msg = `${ev.playerId} drew a ${ev.deck === 'CHANCE' ? 'Chance' : 'Community Chest'} card: "${ev.text}"`;
-              if (localPlayerIds.includes(ev.playerId)) {
-                setDrawnCard({ deck: ev.deck, text: ev.text });
-              }
-            } else if (ev.type === 'JAIL_CARD_USED') {
-              msg = `${ev.playerId} used a Get Out of Jail Free card!`;
+        const newEvents: EventLogEntry[] = [];
+        data.events.forEach((ev: any) => {
+          let msg = '';
+          if (ev.type === 'TURN_TIMED_OUT') {
+            msg = `${ev.playerId} ran out of time. Turn passed to ${ev.nextPlayerId}.`;
+            SoundEngine.playTurnChime();
+          } else if (ev.type === 'PROPERTY_BOUGHT') {
+            const space = BOARD_SPACES.find(s => s.id === ev.propertyId);
+            msg = `${ev.playerId} bought ${space?.name} for $${ev.price}`;
+            SoundEngine.playCashRegister();
+          } else if (ev.type === 'RENT_PAID') {
+            msg = `${ev.fromPlayerId} paid $${ev.amount} rent to ${ev.toPlayerId}`;
+            SoundEngine.playCashRegister();
+          } else if (ev.type === 'PASSED_GO') {
+            msg = `${ev.playerId} passed GO and collected $${ev.amount}!`;
+            SoundEngine.playCashRegister();
+          } else if (ev.type === 'TAX_PAID') {
+            msg = `${ev.playerId} paid $${ev.amount} for ${ev.taxName}.`;
+            SoundEngine.playCashRegister();
+          } else if (ev.type === 'WENT_TO_JAIL') {
+            msg = `${ev.playerId} went to Jail! (${ev.reason})`;
+            SoundEngine.playJailBars();
+          } else if (ev.type === 'GAME_RESTARTED') {
+            msg = `The game was restarted.`;
+            setSelectedPropertyId(null);
+            setEventLog([]);
+            setShowTradeManager(false);
+            setShowRestartConfirm(false);
+            setDrawnCard(null);
+          } else if (ev.type === 'DICE_ROLLED') {
+            const space = BOARD_SPACES[ev.position];
+            msg = `${ev.playerId} rolled a ${ev.dice1 + ev.dice2} and landed on ${space?.name}.`;
+            SoundEngine.playDiceRoll();
+            setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
+          } else if (ev.type === 'CARD_DRAWN') {
+            msg = `${ev.playerId} drew a ${ev.deck === 'CHANCE' ? 'Chance' : 'Community Chest'} card: "${ev.text}"`;
+            if (stableLocalPlayerIds.includes(ev.playerId)) {
+              setDrawnCard({ deck: ev.deck, text: ev.text });
             }
-            if (msg) {
-              addToast(msg);
-              newEvents.push({ id: crypto.randomUUID(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }), msg });
-            }
-          });
-          if (newEvents.length > 0) {
-            setEventLog(prev => [...prev, ...newEvents]);
+          } else if (ev.type === 'JAIL_CARD_USED') {
+            msg = `${ev.playerId} used a Get Out of Jail Free card!`;
           }
-        };
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const hasDiceRoll = data.events.some((ev: any) => ev.type === 'DICE_ROLLED');
-        if (hasDiceRoll) {
-          const diceEvent = data.events.find((ev: any) => ev.type === 'DICE_ROLLED');
-          const otherEvents = data.events.filter((ev: any) => ev.type !== 'DICE_ROLLED');
-          
-          processEvents([diceEvent]);
-          if (otherEvents.length > 0) {
-            setTimeout(() => {
-              processEvents(otherEvents);
-            }, 1500);
+          if (msg) {
+            addToast(msg);
+            newEvents.push({ id: crypto.randomUUID(), time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }), msg });
           }
-        } else {
-          processEvents(data.events);
+        });
+        if (newEvents.length > 0) {
+          setEventLog(prev => [...prev, ...newEvents]);
         }
       } else if (data.type === 'CHAT_HISTORY') {
         setChatMessages(Array.isArray(data.messages) ? data.messages : []);
@@ -168,7 +134,8 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      if (ev?.code === 1008) clearStoredSession();
       if (isActive) {
         setError('Connection closed');
       }
@@ -176,10 +143,9 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
 
     return () => {
       isActive = false;
-      if (stateTimerRef.current) clearTimeout(stateTimerRef.current);
       ws.close();
     };
-  }, [roomId, localPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
+  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
 
   const currentTurnPlayerId = state?.players[state.currentPlayerIndex]?.id;
   useEffect(() => {
@@ -293,10 +259,6 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-6 relative p-2 md:p-4">
-      {isAnimating && (
-        <div className="fixed inset-0 z-[60] bg-transparent pointer-events-auto cursor-wait" />
-      )}
-      
       {showRules && (
         <RulebookModal game="MONOPOLY" onClose={() => setShowRules(false)} />
       )}
@@ -310,17 +272,17 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
       )}
 
       {/* Toast Notifications Overlay */}
-      <div className="fixed bottom-6 right-6 flex flex-col gap-2 z-50 pointer-events-none">
+      <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
         {toasts.map(t => (
-          <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up">
+          <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
             {t.msg}
           </div>
         ))}
       </div>
 
-      <div className="flex justify-between items-center bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
+      <div className="flex flex-wrap justify-between items-center gap-3 bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
         <div>
-          <h2 className="text-xl font-bold">Room: <span className="text-blue-400 font-mono">{roomId}</span></h2>
+          <h2 className="text-xl font-bold break-all">Room: <span className="text-blue-400 font-mono">{roomId}</span></h2>
           {isSpectator ? (
             <p className="text-gray-400 text-sm">You are watching this game as a <span className="text-teal-400 font-mono">spectator</span></p>
           ) : (
@@ -330,7 +292,7 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
             <p className="text-teal-400 text-xs mt-0.5">{spectatorCount} {spectatorCount === 1 ? 'spectator' : 'spectators'} watching</p>
           )}
         </div>
-        <div className="flex gap-2 md:gap-4 items-center">
+        <div className="flex flex-wrap gap-2 md:gap-4 items-center">
           {roomCode && <RoomInvite roomCode={roomCode} />}
           <TurnTimer timer={turnTimer} isMyTurn={isMyTurn} />
           <button onClick={() => setShowRules(true)} className="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 md:px-4 md:py-2 rounded-lg transition-colors text-sm font-bold shadow-md">
@@ -352,7 +314,7 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
       </div>
 
       {showEventLog && (
-        <div className="absolute top-24 right-4 md:right-8 w-72 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
+        <div className="absolute top-24 right-4 md:right-8 w-[calc(100vw-2rem)] sm:w-80 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
           <div className="bg-gray-800 p-3 border-b border-gray-700 flex justify-between items-center">
             <h3 className="font-bold text-gray-200">Event Log</h3>
             <button onClick={() => setShowEventLog(false)} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
@@ -407,7 +369,7 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
 
       {state.status === 'FINISHED' && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-gray-900 border-2 border-yellow-500 p-8 md:p-12 rounded-3xl shadow-[0_0_50px_rgba(234,179,8,0.3)] max-w-lg w-full animate-fade-in-up text-center">
+          <div className="bg-gray-900 border-2 border-yellow-500 p-6 md:p-12 rounded-3xl shadow-[0_0_50px_rgba(234,179,8,0.3)] max-w-lg w-full max-h-[90dvh] overflow-y-auto animate-fade-in-up text-center">
             <h1 className="text-5xl md:text-7xl font-black text-transparent bg-clip-text bg-gradient-to-br from-yellow-300 via-yellow-500 to-yellow-700 mb-4 uppercase tracking-widest">
               Game Over
             </h1>

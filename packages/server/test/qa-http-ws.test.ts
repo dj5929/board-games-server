@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { AddressInfo } from 'node:net';
-import { buildApp } from '../src/server';
+import { buildApp, createTokenBucket } from '../src/server';
 import { roomManager } from '../src/RoomManager';
 
 const app = buildApp(false);
@@ -91,6 +91,8 @@ describe('QA: POST /rooms validation and defaults', () => {
       ['catan', 3],
       ['scotland-yard', 3],
       ['night-of-the-ninja', 4],
+      ['cluedo', 2],
+      ['ticket-to-ride', 2],
     ];
     for (const [gameType, minPlayers] of cases) {
       const body = await createRoom({ gameType });
@@ -134,6 +136,10 @@ describe('QA: POST /rooms validation and defaults', () => {
       { gameType: 'scotland-yard', playerCount: 7 },
       { gameType: 'night-of-the-ninja', playerCount: 3 },
       { gameType: 'night-of-the-ninja', playerCount: 12 },
+      { gameType: 'cluedo', playerCount: 1 },
+      { gameType: 'cluedo', playerCount: 7 },
+      { gameType: 'ticket-to-ride', playerCount: 1 },
+      { gameType: 'ticket-to-ride', playerCount: 6 },
     ];
     for (const payload of invalidCounts) {
       const res = await app.inject({ method: 'POST', url: '/rooms', payload });
@@ -227,11 +233,13 @@ describe('QA: GET /rooms directory filters', () => {
     const catan = await createRoom({ gameType: 'catan', playerCount: 3, isPublic: true });
     const sy = await createRoom({ gameType: 'scotland-yard', playerCount: 3, isPublic: true });
     const notn = await createRoom({ gameType: 'night-of-the-ninja', playerCount: 4, isPublic: true });
+    const cluedo = await createRoom({ gameType: 'cluedo', playerCount: 3, isPublic: true });
+    const ttr = await createRoom({ gameType: 'ticket-to-ride', playerCount: 3, isPublic: true });
     await createRoom({ gameType: 'monopoly', playerCount: 2, isPublic: false });
 
     const all = await app.inject({ method: 'GET', url: '/rooms' });
     const rooms = all.json().rooms as Array<any>;
-    expect(rooms.map(r => r.roomId)).toEqual(expect.arrayContaining([mono.roomId, catan.roomId, sy.roomId, notn.roomId]));
+    expect(rooms.map(r => r.roomId)).toEqual(expect.arrayContaining([mono.roomId, catan.roomId, sy.roomId, notn.roomId, cluedo.roomId, ttr.roomId]));
     expect(rooms.every(r => r.roomId !== undefined && r.isPublic === undefined)).toBe(true);
     expect(rooms.some(r => r.gameType === 'monopoly' && r.roomId !== mono.roomId)).toBe(false);
 
@@ -240,6 +248,8 @@ describe('QA: GET /rooms directory filters', () => {
       ['catan', catan.roomId],
       ['scotland-yard', sy.roomId],
       ['night-of-the-ninja', notn.roomId],
+      ['cluedo', cluedo.roomId],
+      ['ticket-to-ride', ttr.roomId],
     ] as const) {
       const res = await app.inject({ method: 'GET', url: `/rooms?gameType=${type}` });
       expect(res.statusCode).toBe(200);
@@ -490,5 +500,24 @@ describe('QA: WebSocket chat, history replay and token-bucket flood protection',
     const ws = new WebSocket(`${baseWsUrl}/rooms/${body.roomId}/ws?playerId=p1&token=${body.sessionToken}`);
     ws.on('error', () => {});
     expect(await waitForClose(ws)).toEqual({ code: 1008, reason: 'Invalid session token' });
+  });
+
+  it('refills token bucket smoothly across sub-second intervals without starving steady traffic', () => {
+    let now = 1000;
+    const origNow = Date.now;
+    Date.now = () => now;
+    try {
+      const bucket = createTokenBucket(2, 10, 2); // 10 tokens/sec => 1 token per 100ms
+      expect(bucket.consume()).toBe(true);
+      expect(bucket.consume()).toBe(true);
+      expect(bucket.consume()).toBe(false);
+
+      // Advance 150ms (< 1 second!) -> refills 1.5 tokens so 1 consume succeeds
+      now += 150;
+      expect(bucket.consume()).toBe(true);
+      expect(bucket.consume()).toBe(false);
+    } finally {
+      Date.now = origNow;
+    }
   });
 });

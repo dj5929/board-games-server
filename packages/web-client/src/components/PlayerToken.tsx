@@ -16,18 +16,16 @@ const PLAYER_COLORS = ['bg-red-500', 'bg-blue-500', 'bg-green-500', 'bg-yellow-5
 export function PlayerToken({ playerId, playerIndex, targetPosition, spaceCoords }: Props) {
   const [visualPosition, setVisualPosition] = useState(targetPosition);
 
-  // Animate to target position step-by-step
+  // Animate normal dice walks step-by-step; snap immediately on teleports
+  // (e.g. Go to Jail or game restart) so tokens don't crawl across the board.
   useEffect(() => {
     if (visualPosition === targetPosition) return;
 
+    const forwardSteps = (targetPosition - visualPosition + 40) % 40;
+    const isTeleport = forwardSteps > 12;
     const timer = setTimeout(() => {
-      setVisualPosition((prev) => {
-        const next = (prev + 1) % 40;
-        // Optional: slight ticking sound as token moves space by space?
-        // SoundEngine.playDiceRoll(); // Or another very quiet tick
-        return next;
-      });
-    }, 200); // 200ms per space
+      setVisualPosition((prev) => (isTeleport ? targetPosition : (prev + 1) % 40));
+    }, isTeleport ? 0 : 160);
 
     return () => clearTimeout(timer);
   }, [visualPosition, targetPosition]);

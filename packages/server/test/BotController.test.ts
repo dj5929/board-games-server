@@ -390,4 +390,36 @@ describe('BotController', () => {
 
     manager.stopCleanup();
   });
+
+  it('schedules fast event-driven room wakeups when started and cancels them on stop', () => {
+    const manager = new RoomManager();
+    const room = makeBotRoom('bot-wakeup');
+    manager.createRoom(room);
+
+    const controller = new BotController(manager, { tickIntervalMs: 10000, wakeupDelayMs: 250 });
+    controller.registerStrategy('monopoly', new MonopolyBot() as any);
+
+    vi.useFakeTimers();
+    try {
+      controller.start();
+      advanceToBot(room);
+      controller.scheduleRoom(room as any);
+
+      vi.advanceTimersByTime(249);
+      expect((room.getState() as any).players[1].hasRolled).toBe(false);
+
+      vi.advanceTimersByTime(1);
+      expect((room.getState() as any).players[1].hasRolled).toBe(true);
+
+      // Scheduling and stopping cancels pending wakeups cleanly
+      controller.scheduleRoom(room as any);
+      controller.stop();
+      vi.advanceTimersByTime(500);
+      expect((room.getState() as any).currentPlayerIndex).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      controller.stop();
+    }
+    manager.stopCleanup();
+  });
 });

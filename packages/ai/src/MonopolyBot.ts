@@ -8,6 +8,23 @@ type MonopolyEngine = IGameEngine<IMonopolyState, MonopolyAction, MonopolyEvent>
 /** BOARD_SPACES_MAP is only internal to the engine package, so index locally. */
 const spaceById: ReadonlyMap<PropertyId, IBoardSpace> = new Map(BOARD_SPACES.map(s => [s.id, s]));
 
+/** Precomputed color-group -> spaces map so houseTargets() never rebuilds it per tick. */
+const COLOR_GROUP_SPACES: ReadonlyMap<string, readonly IBoardSpace[]> = (() => {
+  const map = new Map<string, IBoardSpace[]>();
+  for (const space of BOARD_SPACES) {
+    if (space.type !== 'PROPERTY' || !space.colorGroup || space.colorGroup === 'Railroad' || space.colorGroup === 'Utility') {
+      continue;
+    }
+    const list = map.get(space.colorGroup);
+    if (list) {
+      list.push(space);
+    } else {
+      map.set(space.colorGroup, [space]);
+    }
+  }
+  return map;
+})();
+
 /** Cash buffer kept *above* a purchase price before the bot splurges. */
 export const MONOPOLY_PURCHASE_BUFFER = 100;
 /** Cash buffer kept *above* a house price before the bot develops. */
@@ -122,21 +139,8 @@ export class MonopolyBot implements IBotStrategy<IMonopolyState, MonopolyAction>
 
   /** Build on every fully-owned, unmortgaged color group; cheap groups first. */
   private houseTargets(state: IMonopolyState, player: IMonopolyPlayer): PropertyId[] {
-    const groupSpaces = new Map<string, IBoardSpace[]>();
-    for (const space of BOARD_SPACES) {
-      if (space.type !== 'PROPERTY' || !space.colorGroup || space.colorGroup === 'Railroad' || space.colorGroup === 'Utility') {
-        continue;
-      }
-      const list = groupSpaces.get(space.colorGroup);
-      if (list) {
-        list.push(space);
-      } else {
-        groupSpaces.set(space.colorGroup, [space]);
-      }
-    }
-
     const targets: PropertyId[] = [];
-    for (const group of groupSpaces.values()) {
+    for (const group of COLOR_GROUP_SPACES.values()) {
       const ownsAll = group.every(s => state.ownership[s.id] === player.id);
       if (!ownsAll) continue;
       const anyMortgaged = group.some(s => state.mortgagedProperties[s.id]);

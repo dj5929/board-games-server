@@ -10,6 +10,8 @@ COPY packages/monopoly-engine/package.json packages/monopoly-engine/
 COPY packages/catan-engine/package.json packages/catan-engine/
 COPY packages/scotland-yard-engine/package.json packages/scotland-yard-engine/
 COPY packages/night-of-the-ninja-engine/package.json packages/night-of-the-ninja-engine/
+COPY packages/cluedo-engine/package.json packages/cluedo-engine/
+COPY packages/ticket-to-ride-engine/package.json packages/ticket-to-ride-engine/
 COPY packages/web-client/package.json packages/web-client/
 
 RUN npm ci
@@ -21,6 +23,8 @@ COPY packages/monopoly-engine ./packages/monopoly-engine
 COPY packages/catan-engine ./packages/catan-engine
 COPY packages/scotland-yard-engine ./packages/scotland-yard-engine
 COPY packages/night-of-the-ninja-engine ./packages/night-of-the-ninja-engine
+COPY packages/cluedo-engine ./packages/cluedo-engine
+COPY packages/ticket-to-ride-engine ./packages/ticket-to-ride-engine
 COPY packages/web-client ./packages/web-client
 
 # Bake the API origin into the bundle

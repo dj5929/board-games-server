@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { RoomManager } from '../src/RoomManager';
 import { Room } from '../src/Room';
 import { BotController } from '../src/BotController';
-import { CatanBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot } from '@packages/ai';
+import { CatanBot, CluedoBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot, TicketToRideBot } from '@packages/ai';
 import { CatanEngine } from '@packages/catan-engine';
+import { CluedoEngine } from '@packages/cluedo-engine';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
+import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
 
 // Dice (1,3) = 4 on every roll — deterministic, no doubles, clean turn flow.
 function makeRng() {
@@ -213,6 +215,53 @@ describe('Bot gameplay', () => {
     controller.tick();
     expect((room.getState() as any).roundNumber).toBe(2);
     expect((room.getState() as any).phase).toBe('DRAFT_PASS_1');
+
+    manager.stopCleanup();
+  });
+
+  it('a bot-vs-bot Cluedo game finishes with a winner via BotController', () => {
+    const manager = new RoomManager();
+    const room = new Room('cluedo-bots', 'cluedo', CluedoEngine as any, makeRng(), ['p1', 'p2', 'p3'], undefined, {
+      botSeats: ['p1', 'p2', 'p3']
+    });
+    manager.createRoom(room);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('cluedo', new CluedoBot() as any);
+
+    let ticks = 0;
+    while ((room.getState() as any).status === 'IN_PROGRESS' && ticks < 800) {
+      controller.tick();
+      ticks++;
+    }
+
+    const finalState = room.getState() as any;
+    expect(finalState.status).toBe('FINISHED');
+    expect(finalState.winners.length).toBe(1);
+    expect(finalState.unsolved).toBe(false);
+
+    manager.stopCleanup();
+  });
+
+  it('a bot-vs-bot Ticket to Ride game finishes with a winner via BotController', () => {
+    const manager = new RoomManager();
+    const room = new Room('ttr-bots', 'ticket-to-ride', TicketToRideEngine as any, makeRng(), ['p1', 'p2', 'p3'], undefined, {
+      botSeats: ['p1', 'p2', 'p3']
+    });
+    manager.createRoom(room);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('ticket-to-ride', new TicketToRideBot() as any);
+
+    let ticks = 0;
+    while ((room.getState() as any).status === 'IN_PROGRESS' && ticks < 800) {
+      controller.tick();
+      ticks++;
+    }
+
+    const finalState = room.getState() as any;
+    expect(finalState.status).toBe('FINISHED');
+    expect(finalState.winners.length).toBeGreaterThanOrEqual(1);
 
     manager.stopCleanup();
   });

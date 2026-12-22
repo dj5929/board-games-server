@@ -9,12 +9,16 @@ import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
 import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
+import { CluedoEngine } from '@packages/cluedo-engine';
+import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
 
 const ENGINES = {
   monopoly: MonopolyEngine,
   catan: CatanEngine,
   'scotland-yard': ScotlandYardEngine,
   'night-of-the-ninja': NightOfTheNinjaEngine,
+  cluedo: CluedoEngine,
+  'ticket-to-ride': TicketToRideEngine,
 } as const;
 
 const RUN_TAG = `qastress-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -505,7 +509,7 @@ describe('QA stress: fault injection and recovery', () => {
       ...extra,
     });
 
-    const gameTypes: Array<keyof typeof ENGINES> = ['monopoly', 'catan', 'scotland-yard', 'night-of-the-ninja'];
+    const gameTypes: Array<keyof typeof ENGINES> = ['monopoly', 'catan', 'scotland-yard', 'night-of-the-ninja', 'cluedo', 'ticket-to-ride'];
     for (let i = 0; i < 60; i++) {
       const id = `${tag}-valid-${i}`;
       const gt = gameTypes[i % gameTypes.length]!;

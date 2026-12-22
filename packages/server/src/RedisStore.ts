@@ -49,9 +49,13 @@ export const redisReviver = (_key: string, value: unknown): unknown => {
 };
 
 export const RedisStore = {
-  async set(key: string, value: string): Promise<void> {
+  async set(key: string, value: string, ttlSeconds?: number): Promise<void> {
     if (redis) {
-      await redis.set(key, value);
+      if (ttlSeconds && ttlSeconds > 0) {
+        await redis.set(key, value, 'EX', Math.ceil(ttlSeconds));
+      } else {
+        await redis.set(key, value);
+      }
     } else {
       inMemoryStore.set(key, value);
     }

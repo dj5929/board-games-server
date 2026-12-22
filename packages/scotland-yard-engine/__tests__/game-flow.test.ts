@@ -389,4 +389,21 @@ describe('ScotlandYardEngine - Per-Player State Projection', () => {
     const projected = ScotlandYardEngine.getStateForPlayer!(state, det2);
     expect(projected.players.find(p => p.id === mrX)!.position).toBe(46);
   });
+
+  it('distinguishes ferry (secret) routes from normal routes and rejects invalid ticket types', () => {
+    // Node 115 -> 108 is a ferry/secret route only (not taxi/bus/underground)
+    place(state, mrX, 115);
+    expect(ScotlandYardEngine.isValidAction(state, { type: 'MOVE', playerId: mrX, payload: { targetNode: 108, ticketType: 'taxi' } })).toBe(false);
+    expect(ScotlandYardEngine.isValidAction(state, { type: 'MOVE', playerId: mrX, payload: { targetNode: 108, ticketType: 'underground' } })).toBe(false);
+    expect(ScotlandYardEngine.isValidAction(state, { type: 'MOVE', playerId: mrX, payload: { targetNode: 108, ticketType: 'secret' } })).toBe(true);
+
+    // Mr. X crosses ferry 115 -> 108 using a secret ticket
+    state = moveMrX(state, 108, 'secret');
+    expect(player(state, mrX)!.position).toBe(108);
+
+    // Detective on 115 cannot cross ferry 115 -> 108 with any ticket type
+    place(state, det1, 115);
+    expect(ScotlandYardEngine.isValidAction(state, { type: 'MOVE', playerId: det1, payload: { targetNode: 108, ticketType: 'taxi' } })).toBe(false);
+    expect(ScotlandYardEngine.isValidAction(state, { type: 'MOVE', playerId: det1, payload: { targetNode: 108, ticketType: 'secret' } })).toBe(false);
+  });
 });

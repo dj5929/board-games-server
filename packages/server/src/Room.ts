@@ -2,6 +2,9 @@ import { IGameEngine, IGameState, IPlayerAction, IGameEvent, IRandomProvider, pl
 import crypto from 'node:crypto';
 import { RedisStore, redisReplacer } from './RedisStore';
 import type { PubSubManager, RoomBroadcastMessage, ChatMessage } from './PubSubManager';
+import { resolveTimeoutTargets, type GenericRoomState } from './gameAdapters';
+
+const ROOM_TTL_SECONDS = 30 * 60;
 
 /** Hard cap on a single chat line. Longer messages are rejected before they
  *  are ever relayed, keeping the broadcast stream light and the log readable. */
@@ -116,6 +119,8 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   private dirty = false;
   private saveScheduled = false;
   private isRehydrated = false;
+  private onBotStateChanged: (() => void) | null = null;
+  private botSeatsList: readonly string[];
   public turnStartedAt: number;
   public readonly turnTimeLimitMs: number;
   public sessionTokens: Map<string, string> = new Map();
@@ -144,6 +149,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.isHotSeat = options.isHotSeat ?? false;
     this.ownerPlayerId = options.ownerPlayerId ?? null;
     this.botSeats = new Set(options.botSeats ?? []);
+    this.botSeatsList = Array.from(this.botSeats);
     this.isPublic = options.isPublic ?? false;
     this.roomCode = options.roomCode ?? generateRoomCode();
     this.isRehydrated = !!initialState;
@@ -163,6 +169,11 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   /** True when the given seat is controlled by the server-side AI. */
   public isBot(playerId: string): boolean {
     return this.botSeats.has(playerId);
+  }
+
+  /** Register a callback invoked after `dispatch()` mutates state in a bot room. */
+  public setOnBotStateChanged(cb: (() => void) | null): void {
+    this.onBotStateChanged = cb;
   }
 
   /** The game engine this room is running (used by the AI to explore legal moves). */
@@ -255,7 +266,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       disconnectedAt: Array.from(this.disconnectedAt.entries()),
       lastActivity: this.lastActivity
     };
-    void RedisStore.set(`room:${this.id}`, JSON.stringify(data, redisReplacer));
+    void RedisStore.set(`room:${this.id}`, JSON.stringify(data, redisReplacer), ROOM_TTL_SECONDS);
   }
 
   // Restore state from Redis (used by RoomManager)
@@ -272,6 +283,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     (this as { isHotSeat: boolean }).isHotSeat = data.isHotSeat === true;
     (this as { ownerPlayerId: string | null }).ownerPlayerId = data.ownerPlayerId ?? null;
     (this as { botSeats: ReadonlySet<string> }).botSeats = new Set(data.botSeats ?? []);
+    this.botSeatsList = Array.from(this.botSeats);
     (this as { isPublic: boolean }).isPublic = data.isPublic === true;
     if (data.roomCode) {
       (this as { roomCode: string }).roomCode = data.roomCode;
@@ -417,15 +429,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
    */
   private checkTurnTimeout() {
     if (this.turnTimeLimitMs <= 0) return;
-    const state = this.state as unknown as {
-      status?: string;
-      activePlayerId?: string | null;
-      currentPlayerIndex?: number;
-      players?: ReadonlyArray<{ id: string; status?: string }>;
-      turnPhase?: string;
-      pendingDiscards?: Readonly<Record<string, number>>;
-      pendingPlayers?: readonly string[];
-    };
+    const state = this.state as unknown as GenericRoomState;
     // Only enforce the timer while a game is actively in progress; otherwise
     // (lobby, finished) never force a turn. The timer itself is kept alive by
     // the connection lifecycle (started on first connection, stopped on last).
@@ -438,41 +442,14 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
     if (Date.now() - this.turnStartedAt < this.turnTimeLimitMs) return;
 
-    const activeId = state.activePlayerId ?? (state.players && state.players[state.currentPlayerIndex || 0]?.id);
-
-    let forcedAction: unknown;
-    if (this.gameType === 'night-of-the-ninja') {
-      const targetId = (state.pendingPlayers && state.pendingPlayers.length > 0)
-        ? state.pendingPlayers[0]
-        : state.activePlayerId;
-      if (!targetId) {
-        this.turnStartedAt = Date.now();
-        return;
-      }
-      forcedAction = { type: 'FORCE_TIMEOUT_STEP', playerId: targetId };
-    } else if (this.gameType === 'catan' && state.turnPhase && state.turnPhase !== 'MAIN_TURN') {
-      const targetId = state.turnPhase === 'DISCARD_PHASE'
-        ? Object.keys(state.pendingDiscards ?? {})[0]
-        : activeId;
-      if (!targetId) {
-        this.turnStartedAt = Date.now();
-        return;
-      }
-      forcedAction = { type: 'FORCE_SUBPHASE_STEP', playerId: targetId };
-    } else if (!activeId) {
-      this.turnStartedAt = Date.now();
-      return;
-    } else if (this.gameType === 'monopoly' || this.gameType === 'catan') {
-      forcedAction = { type: 'FORCE_END_TURN', playerId: activeId };
-    } else if (this.gameType === 'scotland-yard') {
-      forcedAction = { type: 'SKIP_TURN', playerId: activeId };
-    } else {
+    const targets = resolveTimeoutTargets(this.gameType, state);
+    if (targets.length === 0) {
       this.turnStartedAt = Date.now();
       return;
     }
 
     const beforeState = this.state;
-    this.dispatch(forcedAction as A);
+    this.dispatch(targets[0]!.action as A);
     // If the force did not change the turn (rejected), re-arm to avoid spam.
     if (this.state === beforeState) {
       this.turnStartedAt = Date.now();
@@ -498,6 +475,9 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       this.broadcastEvents(result.data.events);
     } else {
       this.broadcastState(true);
+    }
+    if (this.onBotStateChanged && this.botSeats.size > 0 && this.state.status === 'IN_PROGRESS') {
+      this.onBotStateChanged();
     }
   }
 
@@ -562,7 +542,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       state: stateForConn,
       timer,
       spectatorCount: this.spectatorConnections.size,
-      botSeats: Array.from(this.botSeats),
+      botSeats: this.botSeatsList,
       ...(viewerId !== undefined ? { viewerPlayerId: viewerId } : {}),
     });
   }
@@ -588,13 +568,22 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       return;
     }
 
-    const spectatorState = this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID));
-    const spectatorPayload = this.stateMessage(spectatorState, timer, SPECTATOR_PLAYER_ID);
+    const needsSpectatorState =
+      this.spectatorConnections.size > 0 ||
+      Boolean(this.engine.hasSharedProjection) ||
+      this.gameType === 'scotland-yard';
+
+    const spectatorState = needsSpectatorState
+      ? this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID))
+      : null;
+    const spectatorPayload = spectatorState
+      ? this.stateMessage(spectatorState, timer, SPECTATOR_PLAYER_ID)
+      : null;
 
     // Engines with a shared projection (e.g. Monopoly masked decks) or states
     // where the spectator projection equals the raw state (e.g. Scotland Yard
     // reveal/finished turns) produce the same frame for every recipient.
-    if (this.engine.hasSharedProjection || spectatorState === this.state) {
+    if (spectatorPayload && (this.engine.hasSharedProjection || spectatorState === this.state)) {
       for (const conn of this.connections.values()) {
         this.safeSend(conn, spectatorPayload);
       }
@@ -607,14 +596,16 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     for (const [pid, conn] of this.connections.entries()) {
       const viewerId = this.effectiveViewerId(pid);
       const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(viewerId));
-      if (stateForPlayer === spectatorState && viewerId === SPECTATOR_PLAYER_ID) {
+      if (spectatorPayload && stateForPlayer === spectatorState && viewerId === SPECTATOR_PLAYER_ID) {
         this.safeSend(conn, spectatorPayload);
       } else {
         this.safeSend(conn, this.stateMessage(stateForPlayer, timer, viewerId));
       }
     }
-    for (const conn of this.spectatorConnections.values()) {
-      this.safeSend(conn, spectatorPayload);
+    if (spectatorPayload) {
+      for (const conn of this.spectatorConnections.values()) {
+        this.safeSend(conn, spectatorPayload);
+      }
     }
   }
 

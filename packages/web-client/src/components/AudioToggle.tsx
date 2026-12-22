@@ -14,7 +14,7 @@ export function AudioToggle() {
     <button
       data-testid="audio-toggle"
       onClick={handleToggle}
-      className="fixed top-4 right-4 z-[100] p-3 rounded-full bg-gray-800 border border-gray-600 shadow-lg text-white hover:bg-gray-700 transition-colors"
+      className="fixed bottom-4 left-4 z-[100] p-2.5 rounded-full bg-gray-800/90 backdrop-blur border border-gray-600 shadow-lg text-white hover:bg-gray-700 transition-colors"
       aria-label={isMuted ? "Unmute Audio" : "Mute Audio"}
     >
       {isMuted ? (

@@ -1,11 +1,11 @@
-import { describe, it, expect, vi } from 'vitest';
+import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import App from '../../App';
 
 const testHooks = vi.hoisted(() => {
-  let gameType = 'monopoly' as 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja';
+  let gameType = 'monopoly' as 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja' | 'cluedo' | 'ticket-to-ride';
   return {
-    setGameType: (g: 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja') => { gameType = g; },
+    setGameType: (g: 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja' | 'cluedo' | 'ticket-to-ride') => { gameType = g; },
     getGameType: () => gameType,
   };
 });
@@ -45,7 +45,19 @@ vi.mock('../NightOfTheNinjaRoom', () => ({
   NightOfTheNinjaRoom: () => <div>GAME-NINJA</div>,
 }));
 
+vi.mock('../CluedoRoom', () => ({
+  CluedoRoom: () => <div>GAME-CLUEDO</div>,
+}));
+
+vi.mock('../TicketToRideRoom', () => ({
+  TicketToRideRoom: () => <div>GAME-TTR</div>,
+}));
+
 describe('App', () => {
+  beforeEach(() => {
+    window.sessionStorage.clear();
+  });
+
   it('renders the audio toggle and the lobby initially', async () => {
     render(<App />);
     expect(screen.getByTestId('audio-toggle')).toBeInTheDocument();
@@ -86,11 +98,50 @@ describe('App', () => {
     expect(await screen.findByText('GAME-NINJA')).toBeInTheDocument();
   });
 
+  it('routes a cluedo join into CluedoRoom', async () => {
+    testHooks.setGameType('cluedo');
+    render(<App />);
+    fireEvent.click(await screen.findByText('JOIN'));
+    expect(await screen.findByText('GAME-CLUEDO')).toBeInTheDocument();
+  });
+
+  it('routes a ticket-to-ride join into TicketToRideRoom', async () => {
+    testHooks.setGameType('ticket-to-ride');
+    render(<App />);
+    fireEvent.click(await screen.findByText('JOIN'));
+    expect(await screen.findByText('GAME-TTR')).toBeInTheDocument();
+  });
+
   it('routes a spectator watch into the game room with no local seats', async () => {
     testHooks.setGameType('monopoly');
     render(<App />);
     fireEvent.click(await screen.findByText('SPECTATE'));
     expect(await screen.findByText('GAME-MONOPOLY')).toBeInTheDocument();
     expect(screen.queryByText('LOBBY')).not.toBeInTheDocument();
+  });
+
+  it('persists and restores the active room session across remounts until Leave', async () => {
+    testHooks.setGameType('catan');
+    const first = render(<App />);
+    fireEvent.click(await screen.findByText('JOIN'));
+    expect(await screen.findByText('GAME-CATAN')).toBeInTheDocument();
+    first.unmount();
+
+    render(<App />);
+    expect(await screen.findByText('GAME-CATAN')).toBeInTheDocument();
+  });
+
+  it('ignores corrupt or incomplete bgs_active_session entries and falls back to Lobby', async () => {
+    window.sessionStorage.setItem(
+      'bgs_active_session',
+      JSON.stringify({
+        roomId: 'room-1',
+        localPlayerIds: [],
+        gameType: 'monopoly',
+        sessionToken: 'tok-1',
+      })
+    );
+    render(<App />);
+    expect(await screen.findByText('LOBBY')).toBeInTheDocument();
   });
 });

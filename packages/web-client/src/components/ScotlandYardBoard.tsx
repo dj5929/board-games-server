@@ -7,6 +7,7 @@ import { scotlandYardPositions, scotlandYardGraph } from '@packages/scotland-yar
 interface Props {
   state: ScotlandYardState | null;
   localPlayerIds: string[];
+  hideMrX?: boolean;
 }
 
 const VIEWPORT_WIDTH = 1600;
@@ -23,39 +24,44 @@ function MrXShadow() {
   );
 }
 
+const STATIC_EDGE_PATHS = (() => {
+  const taxi: string[] = [];
+  const bus: string[] = [];
+  const underground: string[] = [];
+  const secret: string[] = [];
+
+  for (const [sourceId, node] of Object.entries(scotlandYardGraph)) {
+    const s = Number(sourceId);
+    const sPos = scotlandYardPositions[s];
+    if (!sPos) continue;
+    const appendEdges = (targets: readonly number[], bucket: string[]) => {
+      for (const target of targets) {
+        const tPos = scotlandYardPositions[target];
+        if (!tPos || target < s) continue;
+        bucket.push(`M${sPos.x},${sPos.y}L${tPos.x},${tPos.y}`);
+      }
+    };
+    appendEdges(node.taxi, taxi);
+    appendEdges(node.bus, bus);
+    appendEdges(node.underground, underground);
+    appendEdges(node.secret, secret);
+  }
+
+  return {
+    taxi: taxi.join(''),
+    bus: bus.join(''),
+    underground: underground.join(''),
+    secret: secret.join(''),
+  };
+})();
+
 const StaticGraph = memo(function StaticGraph() {
   return (
     <>
-      {Object.entries(scotlandYardGraph).map(([sourceId, node]) => {
-        const s = Number(sourceId);
-        const sPos = scotlandYardPositions[s];
-        if (!sPos) return null;
-
-        return (
-          <g key={`edges-${s}`}>
-            {node.taxi.map(target => {
-              const tPos = scotlandYardPositions[target];
-              if (!tPos || target < s) return null;
-              return <line key={`taxi-${s}-${target}`} x1={sPos.x} y1={sPos.y} x2={tPos.x} y2={tPos.y} stroke="#eab308" strokeWidth="4" opacity="0.6" />
-            })}
-            {node.bus.map(target => {
-              const tPos = scotlandYardPositions[target];
-              if (!tPos || target < s) return null;
-              return <line key={`bus-${s}-${target}`} x1={sPos.x} y1={sPos.y} x2={tPos.x} y2={tPos.y} stroke="#14b8a6" strokeWidth="6" opacity="0.6" />
-            })}
-            {node.underground.map(target => {
-              const tPos = scotlandYardPositions[target];
-              if (!tPos || target < s) return null;
-              return <line key={`ug-${s}-${target}`} x1={sPos.x} y1={sPos.y} x2={tPos.x} y2={tPos.y} stroke="#ef4444" strokeWidth="8" opacity="0.6" />
-            })}
-            {node.secret.map(target => {
-              const tPos = scotlandYardPositions[target];
-              if (!tPos || target < s) return null;
-              return <line key={`sec-${s}-${target}`} x1={sPos.x} y1={sPos.y} x2={tPos.x} y2={tPos.y} stroke="#f8fafc" strokeWidth="4" strokeDasharray="8,8" opacity="0.6" />
-            })}
-          </g>
-        )
-      })}
+      <path d={STATIC_EDGE_PATHS.taxi} fill="none" stroke="#eab308" strokeWidth="4" opacity="0.6" />
+      <path d={STATIC_EDGE_PATHS.bus} fill="none" stroke="#14b8a6" strokeWidth="6" opacity="0.6" />
+      <path d={STATIC_EDGE_PATHS.underground} fill="none" stroke="#ef4444" strokeWidth="8" opacity="0.6" />
+      <path d={STATIC_EDGE_PATHS.secret} fill="none" stroke="#f8fafc" strokeWidth="4" strokeDasharray="8,8" opacity="0.6" />
 
       {Object.entries(scotlandYardPositions).map(([id, pos]) => {
         const nodeId = Number(id);
@@ -72,7 +78,7 @@ const StaticGraph = memo(function StaticGraph() {
   );
 });
 
-const PlayerTokens = memo(function PlayerTokens({ state, localPlayerIds }: { state: ScotlandYardState; localPlayerIds: string[] }) {
+const PlayerTokens = memo(function PlayerTokens({ state, localPlayerIds, hideMrX }: { state: ScotlandYardState; localPlayerIds: string[]; hideMrX?: boolean }) {
   return (
     <>
       {state.players.map(player => {
@@ -86,7 +92,9 @@ const PlayerTokens = memo(function PlayerTokens({ state, localPlayerIds }: { sta
           const isLocal = localPlayerIds.includes(player.id);
           const isHotSeat = localPlayerIds.length > 1;
 
-          if (isHotSeat) {
+          if (hideMrX) {
+            showToken = false;
+          } else if (isHotSeat) {
             showToken = isRevealed || isMrXActiveTurn || state.status === 'FINISHED';
           } else if (!isLocal) {
             showToken = isRevealed || state.status === 'FINISHED';
@@ -115,7 +123,7 @@ const PlayerTokens = memo(function PlayerTokens({ state, localPlayerIds }: { sta
   );
 });
 
-export const ScotlandYardBoard = memo(function ScotlandYardBoard({ state, localPlayerIds }: Props) {
+export const ScotlandYardBoard = memo(function ScotlandYardBoard({ state, localPlayerIds, hideMrX }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [fitScale, setFitScale] = useState(0.5);
   const [ready, setReady] = useState(false);
@@ -172,7 +180,7 @@ export const ScotlandYardBoard = memo(function ScotlandYardBoard({ state, localP
                 style={{ width: VIEWPORT_WIDTH, height: VIEWPORT_HEIGHT, backgroundColor: '#0f172a' }}
               >
                 <StaticGraph />
-                {state && <PlayerTokens state={state} localPlayerIds={localPlayerIds} />}
+                {state && <PlayerTokens state={state} localPlayerIds={localPlayerIds} hideMrX={hideMrX} />}
               </svg>
             </TransformComponent>
           </>

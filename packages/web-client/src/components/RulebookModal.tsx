@@ -1,7 +1,7 @@
 
 
 interface Props {
-  game: 'CATAN' | 'MONOPOLY' | 'NIGHT_OF_THE_NINJA';
+  game: 'CATAN' | 'MONOPOLY' | 'NIGHT_OF_THE_NINJA' | 'CLUEDO' | 'TICKET_TO_RIDE';
   onClose: () => void;
 }
 
@@ -11,7 +11,11 @@ export function RulebookModal({ game, onClose }: Props) {
       ? 'Catan Rules'
       : game === 'NIGHT_OF_THE_NINJA'
         ? 'Night of the Ninja Rules'
-        : 'Monopoly Rules';
+        : game === 'CLUEDO'
+          ? 'Cluedo Rules (Hasbro 2011)'
+          : game === 'TICKET_TO_RIDE'
+            ? 'Ticket to Ride Rules (USA 2015)'
+            : 'Monopoly Rules';
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -24,7 +28,44 @@ export function RulebookModal({ game, onClose }: Props) {
         </div>
         
         <div className="text-gray-300 space-y-4">
-          {game === 'NIGHT_OF_THE_NINJA' ? (
+          {game === 'TICKET_TO_RIDE' ? (
+            <>
+              <h3 className="text-xl font-bold text-emerald-400">Objective</h3>
+              <p>Score the most points by claiming railway routes across North America, completing secret <strong>Destination Tickets</strong>, and building the <strong>Longest Continuous Path (+10 pts)</strong>.</p>
+
+              <h3 className="text-xl font-bold text-emerald-400 mt-4">On Your Turn (Choose 1)</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Draw Train Car Cards:</strong> Draw 2 cards (face-up or blind from the deck). Taking a face-up <strong>Locomotive (Wild)</strong> uses your entire turn; you cannot take a face-up Locomotive as your 2nd card. If 3+ face-up cards are Locomotives, all 5 wipe and refresh.</li>
+                <li><strong>Claim a Route:</strong> Discard a matching set of cards equal to the route’s length (Gray routes accept any single color; Locomotives are wild). In <strong>2–3 player games</strong>, only 1 track of a double-route may be claimed.</li>
+                <li><strong>Draw Destination Tickets:</strong> Draw 3 tickets and keep at least 1. Incomplete tickets subtract points at game end!</li>
+              </ul>
+
+              <h3 className="text-xl font-bold text-emerald-400 mt-4">Route Points &amp; Game End</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Scoring:</strong> 1 car = 1 pt, 2 = 2 pts, 3 = 4 pts, 4 = 7 pts, 5 = 10 pts, 6 = 15 pts.</li>
+                <li><strong>Final Round:</strong> Triggered when any player ends a turn with <strong>0, 1, or 2</strong> train cars remaining. Every player (including the trigger) gets one final turn before scores are totaled.</li>
+              </ul>
+            </>
+          ) : game === 'CLUEDO' ? (
+            <>
+              <h3 className="text-xl font-bold text-amber-400">Objective</h3>
+              <p>Solve Samuel Black’s murder by discovering the <strong>Suspect</strong>, <strong>Weapon</strong>, and <strong>Room</strong> sealed inside the Murder Envelope.</p>
+
+              <h3 className="text-xl font-bold text-amber-400 mt-4">Movement &amp; Rooms</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Roll &amp; Move:</strong> Roll 2 dice and move orthogonally through corridors. Exact rolls are not required to enter a room, enter Clue Center, or stop on a Red Bonus (<strong>?</strong>) space.</li>
+                <li><strong>Secret Passages &amp; Joining Doors:</strong> At the start of your turn in a room with a Secret Passage (<strong>Kitchen ⇄ Garage</strong>, <strong>Bedroom ⇄ Living Room</strong>) or Joining Door (<strong>Kitchen ⇄ Dining Room</strong>, <strong>Bedroom ⇄ Bathroom</strong>), move directly into the linked room without rolling.</li>
+                <li><strong>Moved by Suggestion:</strong> If another player pulled your token into a room since your last turn, you may stay there and ask a question without rolling.</li>
+              </ul>
+
+              <h3 className="text-xl font-bold text-amber-400 mt-4">Questions, Bonus Cards &amp; Accusations</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Clue Questions:</strong> Entering a room requires asking about 1 Suspect, 1 Weapon, and that Room. Players clockwise must secretly show 1 matching card if able. In <strong>2-player mode</strong>, unanswered questions let you peek at 1 of the 4 facedown side cards.</li>
+                <li><strong>Red Bonus Cards (?):</strong> In 3–6 player games, landing on a <strong>?</strong> space draws an immediate bonus card (<em>Move Anywhere</em>, <em>Add 6</em>, <em>Extra Turn</em>, <em>Bonus Question</em>, <em>Reveal Card</em>, <em>Sneaky Peek</em>).</li>
+                <li><strong>Making an Accusation:</strong> You must reach <strong>Clue Center</strong> to accuse. A wrong accusation eliminates you from winning, though you still answer others’ questions.</li>
+              </ul>
+            </>
+          ) : game === 'NIGHT_OF_THE_NINJA' ? (
             <>
               <h3 className="text-xl font-bold text-red-400">Objective</h3>
               <p>Deduce allies and rivals across secret Houses (<strong>Lotus</strong>, <strong>Crane</strong>, and the solo <strong>Ronin</strong>). Be the first player to reach <strong>10 Honor Points</strong>.</p>

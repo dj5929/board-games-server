@@ -1,34 +1,34 @@
-# 🚀 Universal Multiplayer Board Game Platform
+# Universal Multiplayer Board Game Platform
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](./LICENSE)
 ![Language: TypeScript](https://img.shields.io/badge/Language-TypeScript-3178c6.svg)
 ![Monorepo: npm workspaces](https://img.shields.io/badge/Monorepo-npm%20workspaces-8b5cf6.svg)
 
-A modular, real-time, multiplayer board game platform built as a **TypeScript monorepo** combining a **React + Vite** web client, a **Fastify + WebSocket** server, server-side **AI bots**, and **pure functional game engines**.
+A real-time multiplayer board game platform built as a **TypeScript npm-workspaces monorepo** pairing pure functional game engines, Fastify + WebSocket rooms, server-side AI bots, Redis persistence/PubSub, and a React + Vite client.
 
 ### Supported Games
-- 🎩 **Monopoly (2–8 players)** — property deeds, color-group monopolies, even-build houses/hotels, mortgaging, trading, jail, Chance/Community Chest, debt resolution, and bankruptcy.
-- 🐑 **Catan (3–4 players)** — two-round initial placement, hex-grid resource production, maritime/port & player trading, robber/discard on 7, development cards, Longest Road & Largest Army awards, and 10 VP win condition.
-- 🕵️ **Scotland Yard (3–6 players)** — London 199-node transit graph, hidden movement on reveal turns `[3, 8, 13, 18, 24]`, shared hot-seat board visibility, double/secret moves, ticket flow, and detective/Mr. X win conditions.
-- 🥷 **Night of the Ninja (4–11 players)** — secret Lotus/Crane/Ronin Houses, 2-pass Ninja card drafting, 5-step Night resolution (`Spy → Mystic → Trickster → Blind Assassin → Shinobi`), `Mirror Monk` / `Martyr` reactions, `Mastermind` reveal override, and 10-point Honor token scoring.
+- **Monopoly (2–8):** property deeds, color-group monopolies, even-build houses/hotels (32/12 limits), mortgaging, trading (with 10% mortgage-transfer interest), jail, Chance/Community Chest, debt resolution, and bankruptcy.
+- **Catan (3–4):** two-round snake initial placement, hex resource production, maritime/port & player trading, robber & >7 discards, dev cards, Longest Road & Largest Army awards, and 10 VP win condition.
+- **Scotland Yard (3–6):** 199-node London transit graph, hidden movement with reveal turns `[3, 8, 13, 18, 24]`, shared hot-seat visibility (`MrXShadow`), double/secret moves, detective-to-Mr.-X ticket flow, and capture/trapped/24-round win checks.
+- **Night of the Ninja (4–11):** secret Lotus/Crane/Ronin Houses, 2-pass Ninja drafting, 5-step Night resolution (`Spy -> Mystic -> Trickster -> Blind Assassin -> Shinobi`), `Mirror Monk` / `Martyr` reactions, `Mastermind` reveal override, and 10-Honor victory.
+- **Cluedo (2–6):** Hasbro 2011 mansion grid (9 rooms + Clue Center), Secret Passages (`Kitchen ⇄ Garage`, `Bedroom ⇄ Living Room`), Joining Doors (`Kitchen ⇄ Dining Room`, `Bedroom ⇄ Bathroom`), Red Bonus (`?`) cards, 2-player facedown side-card peek variant, and `getStateForPlayer` hidden projections.
+- **Ticket to Ride (2–5):** Official 2015 USA North America map (36 cities, 100 routes, 30 Destination Tickets, 110 Train Car cards), 3-Locomotive face-up wipe rule, 2–3p vs. 4–5p double-route enforcement, final round at `<= 2` trains, Longest Continuous Path (`+10`) scoring, and `getStateForPlayer` hidden projections.
 
 ---
 
-## ✨ Highlights
+## Highlights
 
-- **Pure, deterministic game engines** — immutable state machines (`reduce(state, action, rng)`) with zero side effects and injected RNG.
-- **Real-time multiplayer & hot-seat** — WebSocket rooms with UUID IDs and per-seat session tokens (`POST /rooms`, `/join`), supporting both **online** play (strict seat-token binding) and **local hot-seat** (owner session drives all seats on a shared screen).
-- **Computer AI players (`@packages/ai`)** — pluggable strategies (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`) driven by `BotController`; bots fill tail seats in the Lobby while keeping seat 1 human.
-- **Public room browser & invites** — live Lobby directory (`GET /rooms?gameType=`), opt-in `isPublic` flag, 6-character unambiguous room codes, and deep links (`?join=CODE` / `?watch=CODE`).
-- **In-room chat & spectator mode** — read-only spectators (`POST /rooms/:id/spectate`) with hidden-info projections and live watcher counts, plus real-time player/spectator chat with quick-emoji chips and a 50-message late-joiner history replay.
-- **Turn timers & rematch** — optional `TURN_TIME_LIMIT_MS` AFK auto-forfeit (`FORCE_END_TURN` / `SKIP_TURN`) with live `TurnTimer` bars, and in-place "Play Again" rematches (`RESTART_GAME` / `GAME_RESTARTED`).
-- **Resilience & performance** — Redis snapshotting + background rehydration, cross-instance Redis Pub/Sub, HTTP & WS token-bucket rate limiting, React `lazy`/`Suspense` code-splitting, memoized boards, and procedural Web Audio sound effects.
+- **Pure, deterministic engines:** immutable state reducers (`reduce(state, action, rng)`) with zero side effects, injected `IRandomProvider`, and per-player `getStateForPlayer` hidden-info projections.
+- **Online & local hot-seat play:** authenticated WS rooms (`POST /rooms`, `/join`), strict seat-token binding online, single-owner hot-seat dispatch (plus `HOTSEAT_VIEWER` handoff curtain for Night of the Ninja), and `sessionStorage` reload persistence.
+- **Server-side AI (`@packages/ai`):** `MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`, `CluedoBot`, and `TicketToRideBot` driven by `BotController` (1s sweep + 250ms event-driven wakeups); bots occupy tail seats while seat 1 stays human.
+- **Public browser, invites & chat:** `GET /rooms?gameType=` live directory, opt-in `isPublic`, 6-char invite codes + `?join=`/`?watch=` deep links, read-only spectators (`POST /rooms/:id/spectate`), and in-room chat with quick-emoji chips and 50-message history replay.
+- **AFK timers, rematches & resilience:** configurable `TURN_TIME_LIMIT_MS` auto-forfeit, in-place `RESTART_GAME` rematches, Redis snapshotting + background rehydration, cross-instance Pub/Sub, HTTP/WS rate limits, lazy-loaded room chunks, and Web Audio SFX.
 
 ---
 
-## 🚀 Quick Start
+## Quick Start
 
-> **Prerequisites:** [Node.js](https://nodejs.org/) `>= 20` and **npm**. (Optional: Redis via `REDIS_URL`, otherwise an in-memory store is used.)
+> **Prerequisites:** Node.js `>= 20` and npm. (Optional: Redis via `REDIS_URL`; falls back to an in-memory `Map` when unset.)
 
 ```bash
 npm install
@@ -38,48 +38,45 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 
 ### Workspace Scripts
 
-| Command | Description |
+| Command | Purpose |
 | --- | --- |
-| `npm test` | Run the full Vitest suite (65 files / 794 tests: baseline 46/534 + QA 19/260, all passing) — see [docs/TESTING.md](docs/TESTING.md). |
-| `npm run test:cov` | Run tests with V8 coverage report. |
-| `node scripts/qa-mutation.mjs` | Run the curated mutation-testing harness (24 mutants across engines/server/AI; requires clean target files). |
-| `npx tsx scripts/qa-live-redis.mjs` | Spawn an ephemeral `redis-server` and verify live `RedisStore` persistence/SCAN and cross-manager Pub/Sub (requires `redis-server` on PATH). |
-| `npm run typecheck` | Type-check root, engines, `@packages/ai`, and `@packages/server` (`tsconfig.json`). |
-| `npm run lint` | Lint engines, `@packages/ai`, and `@packages/server` via `oxlint`. |
-| `npm run lint --workspace web-client` | Lint `web-client` via `oxlint`. |
-| `npm run build --workspace @packages/server` | Compile `@packages/server` to `dist/server.js`. |
-| `npm run build --workspace web-client` | Type-check (`tsc -b`) and build `web-client` production bundle. |
-| `node ui-tests/<suite>.e2e.mjs` | Run a Puppeteer Chrome E2E suite against running server `:3000` + Vite client `:5173` (`rooms-browser`, `ai-bots`, `night-of-the-ninja`). |
-
-See **[docs/TESTING.md](docs/TESTING.md)** for the complete QA guide: layers, QA file inventory, resolved defect register, coverage methodology, stress metrics, mutation harness, live Redis checks, and browser E2E instructions.
+| `npm test` | Run full Vitest suite (73 files / 851 tests: 52/583 baseline + 21/268 QA) |
+| `npm run test:cov` | Run tests with V8 coverage report |
+| `npm run typecheck` | Type-check root, engines, `@packages/ai`, and `@packages/server` |
+| `npm run lint` | Lint engines, `@packages/ai`, and `@packages/server` via `oxlint` |
+| `npm run lint --workspace web-client` | Lint `web-client` via `oxlint` |
+| `npm run build --workspace @packages/server` | Compile `@packages/server` to `dist/server.js` |
+| `npm run build --workspace web-client` | Type-check (`tsc -b`) and build `web-client` production bundle |
+| `node scripts/qa-mutation.mjs` | Run curated 24-mutant harness (requires clean target files) |
+| `npx tsx scripts/qa-live-redis.mjs` | Ephemeral `redis-server` persistence/SCAN/PubSub smoke test |
+| `node ui-tests/<suite>.e2e.mjs` | Run Chrome E2E (`rooms-browser`, `ai-bots`, `night-of-the-ninja`) against `:3000` + `:5173` |
 
 ---
 
-## 📁 Repository Structure
+## Repository Structure
 
 ```text
 BoardGameServer/
 ├── packages/
-│   ├── engine-core/                  # Shared IGameEngine/IGameState contracts, RNG & GAME_CONFIGS
-│   ├── monopoly-engine/              # Monopoly pure rules engine
-│   ├── catan-engine/                 # Catan pure rules engine
-│   ├── scotland-yard-engine/         # Scotland Yard pure rules engine & 199-node graph
-│   ├── night-of-the-ninja-engine/    # Night of the Ninja pure rules engine & 33-card deck
-│   ├── ai/                           # Bot strategies (MonopolyBot, CatanBot, ScotlandYardBot, NightOfTheNinjaBot)
-│   ├── server/                       # Fastify + WebSocket server, RoomManager, Redis, BotController
+│   ├── engine-core/                  # IGameEngine/IGameState contracts, RNG, GAME_CONFIGS
+│   ├── monopoly-engine/              # Monopoly pure engine (2–8)
+│   ├── catan-engine/                 # Catan pure engine (3–4)
+│   ├── scotland-yard-engine/         # Scotland Yard pure engine & 199-node graph (3–6)
+│   ├── night-of-the-ninja-engine/    # Night of the Ninja pure engine & 33-card deck (4–11)
+│   ├── ai/                           # Bot strategies (Monopoly, Catan, Scotland Yard, Night of the Ninja)
+│   ├── server/                       # Fastify + WS server, Room/RoomManager, gameAdapters, Redis, BotController
 │   └── web-client/                   # React 19 + Vite 8 + Tailwind 4 frontend
-├── ui-tests/                   # Puppeteer Chrome E2E test scripts
-├── scripts/                    # QA tooling: qa-mutation.mjs, qa-live-redis.mjs
-├── docs/ARCHITECTURE.md        # System architecture deep-dive
-├── docs/TESTING.md             # Testing & QA guide (layers, defects, metrics, tools)
-├── .github/workflows/          # CI (ci.yml) & VPS deploy (deploy.yml)
-├── docker-compose.yml          # Redis + server + nginx client stack
-└── vitest.config.mts           # Root Vitest workspace config
+├── ui-tests/                         # Puppeteer Chrome E2E scripts
+├── scripts/                          # qa-mutation.mjs, qa-live-redis.mjs
+├── docs/                             # ARCHITECTURE.md & TESTING.md
+├── .github/workflows/                # ci.yml (CI) & deploy.yml (VPS Docker deploy)
+├── docker-compose.yml                # redis + server + nginx client stack
+└── vitest.config.mts                 # Root Vitest workspace config
 ```
 
 ---
 
-## 🗺️ Action Lifecycle
+## Action Lifecycle
 
 ```mermaid
 flowchart TD
@@ -91,52 +88,38 @@ flowchart TD
     Room -->|Per-player projection + Pub/Sub| Clients[Connected Players & Spectators]
 ```
 
-1. **Client UI (`web-client`):** Sends typed actions over an authenticated WebSocket (`?playerId=` or `?spectatorId=` + `token=`).
-2. **Server Validation (`@packages/server`):** Rewrites `action.playerId` to the authenticated socket identity (except hot-seat owner sessions driving local seats) and validates payloads via game-specific Zod schemas in `packages/server/src/schemas.ts`.
-3. **Pure Engine Reduction (`@packages/*-engine`):** Computes `{ nextState, events }` immutably using the server's cryptographic `IRandomProvider`.
-4. **Snapshot & Broadcast:** `Room` persists snapshots to Redis (`redisReplacer`/`redisReviver` preserving `Infinity`), broadcasts per-player `getStateForPlayer` projections + `EVENTS`, and bridges instances via `PubSubManager`.
+1. **Client (`web-client`):** Sends typed actions over an authenticated WS (`?playerId=` or `?spectatorId=` + `token=`).
+2. **Validation (`@packages/server`):** Enforces token-bucket rate limits, validates payloads via `actionSchemaByGame[room.gameType]`, and pins `action.playerId` to the socket identity (except hot-seat owner sessions).
+3. **Reduction (`@packages/*-engine`):** Pure `isValidAction` + `reduce(state, action, rng)` using cryptographic RNG (`CryptoRandomProvider`).
+4. **Broadcast & Persistence:** `Room` coalesces Redis snapshots (`redisReplacer`/`redisReviver`), delivers per-player `getStateForPlayer` projections + `EVENTS`, wakes `BotController` when applicable, and bridges instances via `PubSubManager`.
+
+> **TypeScript versions:** Root, engines, `@packages/ai`, and `@packages/server` use `typescript@^5.3.3`; `web-client` uses `typescript@~6.0.2` (for Vite 8).
 
 ---
 
-## ⚙️ Note on TypeScript Versions
-- Root, engines, `@packages/ai`, and `@packages/server` use `typescript@^5.3.3`.
-- `web-client` uses `typescript@~6.0.2` (required for Vite 8 compatibility).
+## Production Deployment (Docker Compose)
 
----
+`docker-compose.yml` runs `redis:7-alpine` + `server` + nginx `client`, deployed on push to `main` via `.github/workflows/deploy.yml`.
 
-## 🚀 Production Deployment (Docker Compose on VPS)
-
-Stateful WebSocket rooms and Redis persistence target a Docker Compose stack (`docker-compose.yml`: `redis` + `server` + nginx `client`), with automated pushes via `.github/workflows/deploy.yml`.
-
-### One-time VPS Bootstrap
 ```bash
+# One-time VPS bootstrap: copy .env.production.example -> /opt/board-game-server/.env
+# Required .env values: CLIENT_ORIGIN=https://games.example.com, CLIENT_API_URL=https://api.example.com
 sudo usermod -aG docker $USER && exec su -l $USER
 sudo mkdir -p /opt/board-game-server && sudo chown $USER /opt/board-game-server
-# Copy .env.production.example -> /opt/board-game-server/.env and set:
-#   CLIENT_ORIGIN=https://games.example.com
-#   CLIENT_API_URL=https://api.example.com
 ```
 
-### GitHub Actions Secrets (`deploy.yml`)
-| Secret | Purpose |
-| --- | --- |
-| `VPS_HOST` | Public IP or hostname of the VPS. |
-| `VPS_USER` | SSH user in the `docker` group. |
-| `VPS_SSH_KEY` | Authorized private SSH key. |
-| `VPS_PORT` | *(optional)* SSH port (default `22`). |
-
-On push to `main`, `deploy.yml` syncs `/opt/board-game-server` to `origin/main`, loads `.env`, runs `docker compose up -d --build --remove-orphans`, and prunes dangling images. Enable GitHub branch protection requiring the `CI` workflow to gate deploys on passing checks. Terminate TLS in a reverse proxy (nginx/caddy/traefik) forwarding WebSocket `Upgrade` headers.
+**GitHub Secrets (`deploy.yml`):** `VPS_HOST`, `VPS_USER`, `VPS_SSH_KEY`, and optional `VPS_PORT` (default `22`). Terminate TLS in an external reverse proxy forwarding WebSocket `Upgrade` headers.
 
 ---
 
-## 🧭 Engineering Docs
+## Docs
 
-- **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** — Engine contracts, server internals, persistence/PubSub, client pipeline, and deployment.
-- **[docs/TESTING.md](./docs/TESTING.md)** — Full testing/QA guide: suite inventory, commands, known defects, coverage methodology, stress benchmarks, mutation harness, live Redis checks, and browser E2E.
-- **[FIXES.md](./FIXES.md)** — Bug log, security audit resolutions, and implementation notes.
-- **[COVERAGE.md](./COVERAGE.md)** — Current Vitest coverage matrix, QA suite counts, and known exceptions.
-- **[PROJECT_TRACKER.md](./PROJECT_TRACKER.md)** — Phase-by-phase roadmap and completion status.
+- **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** — Engine contracts, server/AI internals, persistence/PubSub, client pipeline, deployment.
+- **[docs/TESTING.md](./docs/TESTING.md)** — Test layers, QA inventory, resolved defect register (`BUG-001`–`BUG-010`), stress/mutation/live-Redis/E2E guides.
+- **[COVERAGE.md](./COVERAGE.md)** — Vitest V8 coverage matrix and known exceptions.
+- **[FIXES.md](./FIXES.md)** — Audit & bug-fix log.
+- **[PROJECT_TRACKER.md](./PROJECT_TRACKER.md)** — Incomplete tasks, upcoming work, and deferred backlog.
 
-## 📄 License
+## License
 
 GPL-3.0 — see [LICENSE](./LICENSE).

@@ -8,17 +8,14 @@ const API_URL = 'http://localhost:3000';
 describe('Lobby', () => {
   let onJoinRoom: ReturnType<typeof vi.fn<(roomId: string, localPlayerIds: string[], gameType: GameType, sessionToken: string) => void>>;
   let onSpectate: ReturnType<typeof vi.fn<(roomId: string, gameType: GameType, spectatorId: string, token: string) => void>>;
-  let alertSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     onJoinRoom = vi.fn<(roomId: string, localPlayerIds: string[], gameType: GameType, sessionToken: string) => void>();
     onSpectate = vi.fn<(roomId: string, gameType: GameType, spectatorId: string, token: string) => void>();
-    alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
-    alertSpy.mockRestore();
   });
 
   function mockFetchResponse(body: any) {
@@ -91,7 +88,7 @@ describe('Lobby', () => {
     await waitFor(() => expect(screen.getByText('Create New Game')).toBeEnabled());
   });
 
-  it('alerts the user and resets when the server request fails', async () => {
+  it('shows an inline alert and resets when the server request fails', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
     render(<Lobby onJoinRoom={onJoinRoom} onSpectate={onSpectate} />);
@@ -99,7 +96,7 @@ describe('Lobby', () => {
     fireEvent.click(screen.getByText('Create New Game'));
 
     await waitFor(() => {
-      expect(alertSpy).toHaveBeenCalledWith('Failed to create room. Is the server running?');
+      expect(screen.getByRole('alert')).toHaveTextContent('Failed to create room. Is the server running?');
       expect(screen.getByText('Create New Game')).toBeEnabled();
     });
     expect(onJoinRoom).not.toHaveBeenCalled();
@@ -176,7 +173,7 @@ describe('Lobby', () => {
     expect(fetch).toHaveBeenCalledWith(`${API_URL}/rooms/abc123/join`, { method: 'POST' });
   });
 
-  it('alerts when joining a missing or full room', async () => {
+  it('shows an inline alert when joining a missing or full room', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal(
       'fetch',
@@ -187,7 +184,7 @@ describe('Lobby', () => {
     fireEvent.change(screen.getByPlaceholderText('Room ID or Code'), { target: { value: 'nope' } });
     fireEvent.click(screen.getByText('Join'));
 
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Room not found'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Room not found'));
     expect(onJoinRoom).not.toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
   });
@@ -304,7 +301,7 @@ describe('Lobby', () => {
     expect(onJoinRoom).not.toHaveBeenCalled();
   });
 
-  it('alerts when watching a missing room', async () => {
+  it('shows an inline alert when watching a missing room', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal(
       'fetch',
@@ -315,7 +312,7 @@ describe('Lobby', () => {
     fireEvent.change(screen.getByPlaceholderText('Room ID or Code to watch'), { target: { value: 'nope' } });
     fireEvent.click(screen.getByText('Spectate'));
 
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('Room not found'));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Room not found'));
     expect(onSpectate).not.toHaveBeenCalled();
     consoleErrorSpy.mockRestore();
   });
@@ -540,6 +537,20 @@ describe('Lobby', () => {
       expect(screen.getByRole('button', { name: 'Filter to Night of the Ninja rooms' })).toHaveAttribute('aria-pressed', 'true');
     });
     await screen.findByText('No Night of the Ninja rooms right now.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter to Cluedo rooms' }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(`${API_URL}/rooms?gameType=cluedo`);
+      expect(screen.getByRole('button', { name: 'Filter to Cluedo rooms' })).toHaveAttribute('aria-pressed', 'true');
+    });
+    await screen.findByText('No Cluedo rooms right now.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter to Ticket to Ride rooms' }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(`${API_URL}/rooms?gameType=ticket-to-ride`);
+      expect(screen.getByRole('button', { name: 'Filter to Ticket to Ride rooms' })).toHaveAttribute('aria-pressed', 'true');
+    });
+    await screen.findByText('No Ticket to Ride rooms right now.');
   });
 
   it('shows a room code and an Invite copy button on each public room row (Phase 40)', async () => {
@@ -596,5 +607,20 @@ describe('Lobby', () => {
 
     await waitFor(() => expect(onSpectate).toHaveBeenCalledWith('room-w', 'catan', 'spec-7', 's-tok', 'GH1234'));
     expect(fetch).toHaveBeenCalledWith(`${API_URL}/rooms/GH1234/spectate`, { method: 'POST' });
+  });
+
+  it('shows the hot-seat privacy notice for Scotland Yard, Night of the Ninja, and Cluedo when multiple human seats exist', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ json: async () => ({ rooms: [] }) }));
+    render(<Lobby onJoinRoom={onJoinRoom} onSpectate={onSpectate} />);
+
+    expect(screen.queryByText(/pass-the-device privacy screen/i)).not.toBeInTheDocument();
+
+    for (const label of ['Select Scotland Yard', 'Select Night of the Ninja', 'Select Cluedo']) {
+      fireEvent.click(screen.getByRole('button', { name: label }));
+      expect(await screen.findByText(/pass-the-device privacy screen/i)).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select Monopoly' }));
+    expect(screen.queryByText(/pass-the-device privacy screen/i)).not.toBeInTheDocument();
   });
 });

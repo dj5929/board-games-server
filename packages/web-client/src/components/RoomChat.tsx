@@ -46,7 +46,7 @@ export function RoomChat({ messages, onSend, onClose, localSenderId, localSender
   };
 
   return (
-    <div className="absolute top-24 right-4 md:right-8 w-72 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
+    <div className="absolute top-24 right-4 md:right-8 w-[calc(100vw-2rem)] sm:w-80 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
       <div className="bg-gray-800 p-3 border-b border-gray-700 flex justify-between items-center">
         <h3 className="font-bold text-gray-200">Room Chat</h3>
         <button onClick={onClose} aria-label="Close chat" className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
@@ -69,7 +69,7 @@ export function RoomChat({ messages, onSend, onClose, localSenderId, localSender
         )}
       </div>
       <form onSubmit={submit} className="bg-gray-800 p-3 border-t border-gray-700 flex flex-col gap-2">
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {QUICK_CHIPS.map(chip => (
             <button
               key={chip}

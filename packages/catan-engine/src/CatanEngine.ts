@@ -768,6 +768,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'BUY_DEV_CARD': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
+        if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot buy development card now' };
         if (activePlayer.resources.ORE < 1 || activePlayer.resources.WHEAT < 1 || activePlayer.resources.SHEEP < 1) {
           return { success: false, error: 'Not enough resources' };
         }
@@ -793,6 +794,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
 
       case 'PLAY_KNIGHT': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
+        if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot play development card now' };
         if (currentState.playedDevCardThisTurn) return { success: false, error: 'Already played a development card this turn' };
         const cardIndex = activePlayer.developmentCards.findIndex(c => c.type === 'KNIGHT' && !c.boughtThisTurn);
         if (cardIndex === -1) return { success: false, error: 'No playable Knight card' };

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useMemo } from 'react';
 import type { ICatanState, ResourceType, CatanPlayer } from '@packages/catan-engine';
 import type { PlayerId } from '@packages/engine-core';
 import { CatanTradeManager } from './CatanTradeManager';
+import { clearStoredSession } from '../utils/session';
 import { CatanBoard } from './CatanBoard';
 import { SoundEngine } from '../utils/SoundEngine';
 import { Dice3D } from './Dice3D';
@@ -41,7 +42,6 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [showChat, setShowChat] = useState(false);
   const [diceRoll, setDiceRoll] = useState<{dice1: number, dice2: number} | null>(null);
-  const [isAnimating, setIsAnimating] = useState(false);
   const [buildMode, setBuildMode] = useState<'SETTLEMENT' | 'ROAD' | 'CITY' | null>(null);
   const [showTradeManager, setShowTradeManager] = useState(false);
   const [showRules, setShowRules] = useState(false);
@@ -54,6 +54,11 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   const [spectatorCount, setSpectatorCount] = useState(0);
   const isSpectator = !!spectatorId;
   const wsRef = useRef<WebSocket | null>(null);
+  const localPlayerIdsKey = localPlayerIds.join(',');
+  const stableLocalPlayerIds = useMemo(
+    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
+    [localPlayerIdsKey]
+  );
 
   // Event log is stored oldest-first; reverse once per log change for display.
   const reversedEventLog = useMemo(() => [...eventLog].reverse(), [eventLog]);
@@ -78,10 +83,11 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
 
   useEffect(() => {
     let isActive = true;
+    const primaryPlayerId = stableLocalPlayerIds[0];
     const ws = new WebSocket(
       isSpectator
         ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${localPlayerIds[0]}&token=${sessionToken}`
+        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
     );
     wsRef.current = ws;
 
@@ -99,8 +105,6 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
             msg = `Dice rolled: ${ev.total} (${ev.dice1} + ${ev.dice2})`;
             SoundEngine.playDiceRoll();
             setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
-            setIsAnimating(true);
-            setTimeout(() => setIsAnimating(false), 2000);
           } else if (ev.type === 'TURN_ENDED') {
             msg = `Turn ended. Next player: ${ev.nextPlayerId}`;
           } else if (ev.type === 'TURN_TIMED_OUT') {
@@ -117,7 +121,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
             msg = `${ev.playerId} traded ${ev.cost} ${ev.offerResource} for ${ev.amount} ${ev.requestResource} with Bank.`;
           } else if (ev.type === 'TRADE_PROPOSED') {
             msg = `${ev.trade.fromPlayerId} proposed a trade to ${ev.trade.toPlayerId}.`;
-            if (localPlayerIds.includes(ev.trade.toPlayerId) || localPlayerIds.includes(ev.trade.fromPlayerId)) {
+            if (stableLocalPlayerIds.includes(ev.trade.toPlayerId) || stableLocalPlayerIds.includes(ev.trade.fromPlayerId)) {
               setShowTradeManager(true);
             }
           } else if (ev.type === 'TRADE_ACCEPTED') {
@@ -186,7 +190,8 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      if (ev?.code === 1008) clearStoredSession();
       if (isActive) setError('Connection closed');
     };
 
@@ -194,7 +199,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       isActive = false;
       ws.close();
     };
-  }, [roomId, localPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
+  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
 
   const isPlacementPhase = state?.turnPhase === 'INITIAL_PLACEMENT_1' || state?.turnPhase === 'INITIAL_PLACEMENT_2';
   const placementBuildMode = isPlacementPhase
@@ -340,8 +345,6 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-6 relative p-2 md:p-4">
-      {isAnimating && <div className="fixed inset-0 z-[60] bg-transparent pointer-events-auto cursor-wait" />}
-      
       {myPendingDiscards > 0 && discardingPlayer && (
         <CatanDiscardModal 
           requiredAmount={myPendingDiscards} 
@@ -396,17 +399,17 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       )}
 
       {/* Toast Notifications */}
-      <div className="fixed bottom-6 right-6 flex flex-col gap-2 z-50 pointer-events-none">
+      <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
         {toasts.map(t => (
-          <div key={t.id} className="bg-gray-800 text-white border border-orange-500/50 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up">
+          <div key={t.id} className="bg-gray-800 text-white border border-orange-500/50 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
             {t.msg}
           </div>
         ))}
       </div>
 
-      <div className="flex justify-between items-center bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
+      <div className="flex flex-wrap justify-between items-center gap-3 bg-gray-800 p-4 rounded-2xl border border-gray-700 shadow-lg">
         <div>
-          <h2 className="text-xl font-bold">Catan Room: <span className="text-orange-400 font-mono">{roomId}</span></h2>
+          <h2 className="text-xl font-bold break-all">Catan Room: <span className="text-orange-400 font-mono">{roomId}</span></h2>
           {isSpectator ? (
             <p className="text-gray-400 text-sm">You are watching this game as a <span className="text-teal-400 font-mono">spectator</span></p>
           ) : (
@@ -416,7 +419,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
             <p className="text-teal-400 text-xs mt-0.5">{spectatorCount} {spectatorCount === 1 ? 'spectator' : 'spectators'} watching</p>
           )}
         </div>
-        <div className="flex gap-4 items-center">
+        <div className="flex flex-wrap gap-2 md:gap-4 items-center">
           {roomCode && <RoomInvite roomCode={roomCode} />}
           <TurnTimer timer={turnTimer} isMyTurn={isMyTurn} />
           <button onClick={() => setShowRules(true)} className="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg transition-colors text-sm font-bold shadow-md">
@@ -433,7 +436,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       </div>
 
       {showEventLog && (
-        <div className="absolute top-24 right-4 md:right-8 w-72 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
+        <div className="absolute top-24 right-4 md:right-8 w-[calc(100vw-2rem)] sm:w-80 md:w-96 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden animate-fade-in-up">
           <div className="bg-gray-800 p-3 border-b border-gray-700 flex justify-between items-center">
             <h3 className="font-bold text-gray-200">Event Log</h3>
             <button onClick={() => setShowEventLog(false)} className="text-gray-400 hover:text-white text-xl leading-none">&times;</button>
@@ -593,30 +596,32 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       </CatanBoard>
 
       {state.winner && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center animate-fade-in">
-          <div className="bg-gray-900 border-2 border-yellow-500 rounded-3xl p-8 max-w-lg w-full text-center shadow-[0_0_50px_rgba(234,179,8,0.3)]">
-            <h2 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-yellow-300 to-yellow-600 mb-4 animate-pulse">
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-gray-900 border-2 border-yellow-500 rounded-3xl p-6 md:p-8 max-w-lg w-full max-h-[90dvh] overflow-y-auto text-center shadow-[0_0_50px_rgba(234,179,8,0.3)]">
+            <h2 className="text-4xl md:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-yellow-300 to-yellow-600 mb-4 animate-pulse">
               VICTORY!
             </h2>
-            <p className="text-2xl text-white mb-8">
+            <p className="text-xl md:text-2xl text-white mb-8">
               <span className="font-bold" style={{ color: state.players.find(p => p.id === state.winner)?.color }}>
                 {state.winner}
               </span> has won the game with 10 Victory Points!
             </p>
-            {!isSpectator && (
-              <button
-                onClick={handleRematch}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition-transform hover:scale-105 active:scale-95 mr-3"
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              {!isSpectator && (
+                <button
+                  onClick={handleRematch}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition-transform hover:scale-105 active:scale-95"
+                >
+                  Play Again
+                </button>
+              )}
+              <button 
+                onClick={onLeave} 
+                className="bg-yellow-600 hover:bg-yellow-500 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition-transform hover:scale-105 active:scale-95"
               >
-                Play Again
+                Return to Lobby
               </button>
-            )}
-            <button 
-              onClick={onLeave} 
-              className="bg-yellow-600 hover:bg-yellow-500 text-white font-bold py-3 px-8 rounded-xl shadow-lg transition-transform hover:scale-105 active:scale-95"
-            >
-              Return to Lobby
-            </button>
+            </div>
           </div>
         </div>
       )}

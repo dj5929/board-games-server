@@ -4,11 +4,9 @@ description: Workflow for Consolidating Changes. Use this skill when requested t
 ---
 # Rule: Consolidate Command
 
-When the user gives the command "Consolidate" or asks to consolidate changes, you must perform the following actions:
+When the user asks to "Consolidate" or consolidate changes:
 
-1. **Review Recent Changes**: Analyze the tasks, feature implementations, and code modifications you have recently completed in the current session.
-2. **Update Trackers**: Open and update `PROJECT_TRACKER.md`, `README.md`, and `AGENTS.md` (the generic agent-context file, previously `GEMINI.md`, that any LLM agent tooling can consume) to accurately reflect these newly completed changes. Ensure that the project overview, tracker progress, and agent context are all perfectly aligned.
-3. **Status Management**: Add detailed bullet points under the appropriate Phase sections. If a phase is fully completed, ensure its status is updated to 🟢 (Completed). If it was in the "Active & Remaining Roadmap", move it up to the "Completed Phases & Implemented Features" section.
-4. **Consistency**: Ensure that the tracker accurately mirrors the exact state of the codebase. Do not list features as completed if they are only partially implemented.
-5. **Commit & Push**: Stage the consolidated documentation changes (plus any code changes from the session) and review the staged diff with `git diff --cached --stat`. Write a concise conventional-commit message (matching the repo's style, e.g. `feat:`/`test:`/`docs:`) that summarizes the session's work, then `git commit` and `git push origin main`. Verify the push succeeded (`git push` output shows the branch advancing). Note: pushing to `main` also triggers the CI and the automated VPS deploy workflows.
-
+1. **Review Changes:** Inspect completed tasks, features, bug fixes, and test/coverage updates from the current session (`git status`, `git diff`).
+2. **Sync Docs:** Record newly implemented architecture/features in `docs/ARCHITECTURE.md` (and bug/hardening fixes in `FIXES.md`, test/coverage updates in `docs/TESTING.md` and `COVERAGE.md`), remove any completed items from `PROJECT_TRACKER.md` (keeping only incomplete/planned/deferred work), and sync `README.md` and `AGENTS.md`.
+3. **Consistency Check:** Only document work as completed once verified by passing tests, typecheck, lint, and builds. Keep the incomplete/deferred backlog in `PROJECT_TRACKER.md` accurate.
+4. **Commit & Push:** Stage changes, verify `git diff --cached --stat`, write a concise conventional commit (`feat:` / `fix:` / `test:` / `docs:` / `chore:`), and `git commit` + `git push origin main` (triggers `ci.yml` and `deploy.yml`).

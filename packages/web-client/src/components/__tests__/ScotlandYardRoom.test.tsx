@@ -140,4 +140,22 @@ describe('ScotlandYardRoom (Phase 41 rematch)', () => {
     );
     expect(await screen.findByText('Detectives Win!')).toBeInTheDocument();
   });
+
+  it('shows a pass-the-device privacy curtain on Mr. X turns in multi-human hot-seat and switches HOTSEAT_VIEWER', async () => {
+    const ws = renderRoom({ localPlayerIds: ['p1', 'p2', 'p3'] });
+    act(() =>
+      ws.simulateMessage({
+        type: 'STATE_UPDATE',
+        state: initialState(),
+        botSeats: [],
+        viewerPlayerId: 'p1',
+      })
+    );
+
+    expect(await screen.findByText(/Pass the Device — Secret Mr\. X Turn/)).toBeInTheDocument();
+    expect(ws.sent).toContain(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'p2' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Reveal Mr\. X’s Position/ }));
+    expect(screen.queryByText(/Pass the Device — Secret Mr\. X Turn/)).not.toBeInTheDocument();
+  });
 });

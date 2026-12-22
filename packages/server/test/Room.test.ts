@@ -5,6 +5,8 @@ import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
 import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
+import { CluedoEngine } from '@packages/cluedo-engine';
+import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
 describe('Room', () => {
   it('should initialize state correctly', () => {
     const rng = { next: () => 0.5 };
@@ -828,6 +830,88 @@ describe('Room', () => {
       // Bot seats and non-existent seats cannot be viewed.
       expect(room.setHotSeatViewer('p4')).toBe(false);
       expect(room.setHotSeatViewer('p99')).toBe(false);
+    });
+
+    it('projects per-player hidden info and forces timeout steps for cluedo', () => {
+      const rng = { next: () => 0.3 };
+      const room = new Room('cluedo-room', 'cluedo', CluedoEngine as any, rng, ['p1', 'p2', 'p3'], undefined, {
+        turnTimeLimitMs: 10000
+      });
+
+      const p1Send = vi.fn();
+      const p2Send = vi.fn();
+      const specSend = vi.fn();
+      room.addConnection('p1', { send: p1Send });
+      room.addConnection('p2', { send: p2Send });
+      room.addSpectatorConnection('spec-1', { send: specSend });
+
+      const p1View = JSON.parse(p1Send.mock.calls[0]![0]!).state;
+      const p2View = JSON.parse(p2Send.mock.calls[0]![0]!).state;
+      const specView = JSON.parse(specSend.mock.calls[0]![0]!).state;
+
+      expect(p1View.caseFile).toBeNull();
+      expect(p1View.players[0].hand).toHaveLength(6);
+      expect(p1View.players[1].hand).toHaveLength(0);
+      expect(p2View.players[1].hand).toHaveLength(6);
+      expect(p2View.players[0].hand).toHaveLength(0);
+      expect(specView.caseFile).toBeNull();
+      expect(specView.players[0].hand).toHaveLength(0);
+
+      const activeBefore = (room.getState() as any).activePlayerId;
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(room.turnStartedAt + 11000);
+        (room as any).checkTurnTimeout();
+        const after = room.getState() as any;
+        expect(after.activePlayerId).not.toBe(activeBefore);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('projects per-player hidden info and forces timeout steps for ticket-to-ride', () => {
+      const rng = { next: () => 0.3 };
+      const room = new Room('ttr-room', 'ticket-to-ride', TicketToRideEngine as any, rng, ['p1', 'p2'], undefined, {
+        turnTimeLimitMs: 10000
+      });
+
+      const p1Send = vi.fn();
+      const p2Send = vi.fn();
+      const specSend = vi.fn();
+      room.addConnection('p1', { send: p1Send });
+      room.addConnection('p2', { send: p2Send });
+      room.addSpectatorConnection('spec-1', { send: specSend });
+
+      const p1View = JSON.parse(p1Send.mock.calls[0]![0]!).state;
+      const p2View = JSON.parse(p2Send.mock.calls[0]![0]!).state;
+      const specView = JSON.parse(specSend.mock.calls[0]![0]!).state;
+
+      expect(p1View.trainDeck).toEqual([]);
+      expect(p1View.players[0].pendingTickets).toHaveLength(3);
+      expect(p1View.players[1].pendingTickets).toEqual([]);
+      expect(p2View.players[1].pendingTickets).toHaveLength(3);
+      expect(p2View.players[0].pendingTickets).toEqual([]);
+      expect(specView.players[0].pendingTickets).toEqual([]);
+
+      vi.useFakeTimers();
+      try {
+        // First timeout resolves p1's initial tickets; second resolves p2's and enters MAIN_TURN.
+        vi.setSystemTime(room.turnStartedAt + 11000);
+        (room as any).checkTurnTimeout();
+        expect((room.getState() as any).pendingPlayers).toEqual(['p2']);
+
+        vi.setSystemTime(room.turnStartedAt + 11000);
+        (room as any).checkTurnTimeout();
+        const afterInit = room.getState() as any;
+        expect(afterInit.phase).toBe('MAIN_TURN');
+        expect(afterInit.activePlayerId).toBe('p1');
+
+        vi.setSystemTime(room.turnStartedAt + 11000);
+        (room as any).checkTurnTimeout();
+        expect((room.getState() as any).activePlayerId).toBe('p2');
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

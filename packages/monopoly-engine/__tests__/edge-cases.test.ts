@@ -315,4 +315,65 @@ describe('MonopolyEngine - Edge Cases & Phase E Features', () => {
     expect(state.players[0]!.money).toBe(1450);
   });
 
+  it('grants an extra turn on 1st and 2nd doubles before sending to jail on 3rd doubles', () => {
+    const rng = new DeterministicRNG([0.1, 0.1]); // Always rolls 1+1 (doubles)
+    let state = MonopolyEngine.getInitialState([playerId('p1'), playerId('p2')], rng);
+
+    // 1st doubles: keeps hasRolled = false for extra roll
+    let res = MonopolyEngine.reduce(state, { type: 'ROLL_DICE', playerId: playerId('p1') }, rng);
+    expect(res.success).toBe(true);
+    if (!res.success) return;
+    state = res.data.nextState;
+    expect(state.players[0]!.doublesCount).toBe(1);
+    expect(state.players[0]!.hasRolled).toBe(false);
+    expect(MonopolyEngine.isValidAction(state, { type: 'END_TURN', playerId: playerId('p1') })).toBe(false);
+
+    // 2nd doubles: still grants another roll
+    res = MonopolyEngine.reduce(state, { type: 'ROLL_DICE', playerId: playerId('p1') }, rng);
+    expect(res.success).toBe(true);
+    if (!res.success) return;
+    state = res.data.nextState;
+    expect(state.players[0]!.doublesCount).toBe(2);
+    expect(state.players[0]!.hasRolled).toBe(false);
+
+    // 3rd doubles: straight to Jail, hasRolled = true
+    res = MonopolyEngine.reduce(state, { type: 'ROLL_DICE', playerId: playerId('p1') }, rng);
+    expect(res.success).toBe(true);
+    if (!res.success) return;
+    state = res.data.nextState;
+    expect(state.players[0]!.inJail).toBe(true);
+    expect(state.players[0]!.position).toBe(10);
+    expect(state.players[0]!.hasRolled).toBe(true);
+    expect(state.players[0]!.doublesCount).toBe(0);
+  });
+
+  it('enforces cross-player global 32-house limit and finishes game cleanly without negative money', () => {
+    const rng = new DeterministicRNG([0.5]);
+    let state = MonopolyEngine.getInitialState([playerId('p1'), playerId('p2')], rng);
+
+    // p2 owns 32 houses across 8 properties; p1 owns Brown monopoly and cannot buy a 33rd house
+    const p2Props = ['st_charles', 'states', 'virginia', 'st_james', 'tennessee', 'new_york', 'kentucky', 'indiana'];
+    p2Props.forEach(prop => {
+      (state as any).ownership[propertyId(prop)] = playerId('p2');
+      (state as any).buildings[propertyId(prop)] = 4;
+    });
+    ['mediterranean', 'baltic'].forEach(prop => {
+      (state as any).ownership[propertyId(prop)] = playerId('p1');
+    });
+
+    const houseRes = MonopolyEngine.reduce(state, { type: 'BUY_HOUSE', playerId: playerId('p1'), propertyId: propertyId('mediterranean') }, rng);
+    expect(houseRes.success).toBe(false);
+    if (!houseRes.success) expect(houseRes.error).toBe('MAX_BUILDINGS');
+
+    // p1 incurs debt larger than balance (money never goes negative) and declares bankruptcy -> p2 wins
+    (state as any).players[0].money = 10;
+    (state as any).players[0].debt = { amount: 200, to: playerId('p2'), reason: 'Rent' };
+    const bankRes = MonopolyEngine.reduce(state, { type: 'DECLARE_BANKRUPTCY', playerId: playerId('p1') }, rng);
+    expect(bankRes.success).toBe(true);
+    if (!bankRes.success) return;
+    expect(bankRes.data.nextState.players[0]!.money).toBe(0);
+    expect(bankRes.data.nextState.status).toBe('FINISHED');
+    expect(bankRes.data.events.some(e => e.type === 'GAME_OVER' && e.winnerId === playerId('p2'))).toBe(true);
+  });
+
 });

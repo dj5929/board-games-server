@@ -4,21 +4,27 @@ import {
   catanActionSchema,
   scotlandYardActionSchema,
   nightOfTheNinjaActionSchema,
+  cluedoActionSchema,
+  ticketToRideActionSchema,
   actionSchemaByGame,
 } from '../src/schemas';
 
 describe('QA: action schema registry', () => {
-  it('maps exactly the four supported game types', () => {
+  it('maps the six supported game types', () => {
     expect(Object.keys(actionSchemaByGame).sort()).toEqual([
       'catan',
+      'cluedo',
       'monopoly',
       'night-of-the-ninja',
       'scotland-yard',
+      'ticket-to-ride',
     ]);
     expect(actionSchemaByGame.monopoly).toBe(monopolyActionSchema);
     expect(actionSchemaByGame.catan).toBe(catanActionSchema);
     expect(actionSchemaByGame['scotland-yard']).toBe(scotlandYardActionSchema);
     expect(actionSchemaByGame['night-of-the-ninja']).toBe(nightOfTheNinjaActionSchema);
+    expect(actionSchemaByGame.cluedo).toBe(cluedoActionSchema);
+    expect(actionSchemaByGame['ticket-to-ride']).toBe(ticketToRideActionSchema);
   });
 });
 
@@ -260,5 +266,78 @@ describe('QA: Night of the Ninja schema', () => {
         cardIds: Array.from({ length: 34 }, (_, i) => `c${i}`),
       }).success
     ).toBe(false);
+  });
+});
+
+describe('QA: Cluedo schema', () => {
+  it('accepts every supported cluedo action shape', () => {
+    const actions = [
+      { type: 'ROLL_DICE' },
+      { type: 'USE_PASSAGE', targetRoom: 'GARAGE' },
+      { type: 'STAY_AND_SUGGEST' },
+      { type: 'MOVE', destination: { kind: 'ROOM', roomId: 'KITCHEN' } },
+      { type: 'MOVE', destination: { kind: 'CENTER' } },
+      { type: 'MOVE', destination: { kind: 'BONUS', coord: { row: 6, col: 7 } } },
+      { type: 'MOVE', destination: { kind: 'CORRIDOR', coord: { row: 0, col: 15 } } },
+      { type: 'MAKE_SUGGESTION', suspect: 'SCARLET', weapon: 'ROPE', room: 'KITCHEN' },
+      { type: 'SHOW_CARD', cardId: 'SCARLET' },
+      { type: 'PEEK_MYSTERY_CARD', slotIndex: 2 },
+      { type: 'RESOLVE_BONUS_MOVE_ANYWHERE', targetSpace: 'CENTER' },
+      { type: 'RESOLVE_BONUS_TARGET', targetPlayerId: 'p2' },
+      { type: 'RESOLVE_BONUS_PEEK', targetPlayerId: 'p2', cardIndex: 0 },
+      { type: 'MAKE_ACCUSATION', suspect: 'PLUM', weapon: 'PISTOL', room: 'STUDY' },
+      { type: 'END_TURN' },
+      { type: 'FORCE_TIMEOUT_STEP' },
+      { type: 'RESTART_GAME' },
+      { type: 'RESTART_GAME', useRedBonusCards: false },
+    ];
+    for (const action of actions) {
+      expect(cluedoActionSchema.safeParse({ playerId: 'p1', ...action }).success).toBe(true);
+    }
+  });
+
+  it('rejects out-of-bounds coords, invalid cards, and unknown rooms', () => {
+    const invalid = [
+      { type: 'MOVE', playerId: 'p1', destination: { kind: 'CORRIDOR', coord: { row: 24, col: 0 } } },
+      { type: 'USE_PASSAGE', playerId: 'p1', targetRoom: 'CENTER' },
+      { type: 'MAKE_SUGGESTION', playerId: 'p1', suspect: 'BODY', weapon: 'ROPE', room: 'KITCHEN' },
+      { type: 'PEEK_MYSTERY_CARD', playerId: 'p1', slotIndex: 4 },
+      { type: 'SHOW_CARD', playerId: 'p1', cardId: 'JOKER' },
+    ];
+    for (const action of invalid) {
+      expect(cluedoActionSchema.safeParse(action).success).toBe(false);
+    }
+  });
+});
+
+describe('QA: Ticket to Ride schema', () => {
+  it('accepts every supported ticket-to-ride action shape', () => {
+    const actions = [
+      { type: 'KEEP_TICKETS', ticketIds: ['DEN_ELP', 'KC_HOU'] },
+      { type: 'DRAW_TRAIN_CARD', source: 'DECK' },
+      { type: 'DRAW_TRAIN_CARD', source: 0 },
+      { type: 'DRAW_TRAIN_CARD', source: 4 },
+      { type: 'CLAIM_ROUTE', routeId: 'SEATTLE__VANCOUVER__1', cardColor: 'BLUE', locomotives: 1 },
+      { type: 'DRAW_TICKETS' },
+      { type: 'PASS_TURN' },
+      { type: 'FORCE_TIMEOUT_STEP' },
+      { type: 'RESTART_GAME' },
+    ];
+    for (const action of actions) {
+      expect(ticketToRideActionSchema.safeParse({ playerId: 'p1', ...action }).success).toBe(true);
+    }
+  });
+
+  it('rejects out-of-range slots, unknown colors, empty ticketIds, and invalid locomotives', () => {
+    const invalid = [
+      { type: 'KEEP_TICKETS', playerId: 'p1', ticketIds: [] },
+      { type: 'DRAW_TRAIN_CARD', playerId: 'p1', source: 5 },
+      { type: 'DRAW_TRAIN_CARD', playerId: 'p1', source: -1 },
+      { type: 'CLAIM_ROUTE', playerId: 'p1', routeId: 'A__B', cardColor: 'GRAY', locomotives: 0 },
+      { type: 'CLAIM_ROUTE', playerId: 'p1', routeId: 'A__B', cardColor: 'BLUE', locomotives: 7 },
+    ];
+    for (const action of invalid) {
+      expect(ticketToRideActionSchema.safeParse(action).success).toBe(false);
+    }
   });
 });

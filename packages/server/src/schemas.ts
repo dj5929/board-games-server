@@ -103,9 +103,121 @@ export const nightOfTheNinjaActionSchema = z.discriminatedUnion('type', [
   z.object({ ...baseAction, type: z.literal('RESTART_GAME') }),
 ]);
 
+const cluedoSuspectSchema = z.enum(['PLUM', 'WHITE', 'SCARLET', 'GREEN', 'MUSTARD', 'PEACOCK']);
+const cluedoWeaponSchema = z.enum(['ROPE', 'DAGGER', 'WRENCH', 'PISTOL', 'CANDLESTICK', 'LEAD_PIPE']);
+const cluedoRoomSchema = z.enum([
+  'COURTYARD',
+  'GAME_ROOM',
+  'STUDY',
+  'DINING_ROOM',
+  'GARAGE',
+  'LIVING_ROOM',
+  'KITCHEN',
+  'BEDROOM',
+  'BATHROOM'
+]);
+const cluedoBoardSpaceSchema = z.enum([
+  'COURTYARD',
+  'GAME_ROOM',
+  'STUDY',
+  'DINING_ROOM',
+  'GARAGE',
+  'LIVING_ROOM',
+  'KITCHEN',
+  'BEDROOM',
+  'BATHROOM',
+  'CENTER'
+]);
+const cluedoCardSchema = z.enum([
+  'PLUM', 'WHITE', 'SCARLET', 'GREEN', 'MUSTARD', 'PEACOCK',
+  'ROPE', 'DAGGER', 'WRENCH', 'PISTOL', 'CANDLESTICK', 'LEAD_PIPE',
+  'COURTYARD', 'GAME_ROOM', 'STUDY', 'DINING_ROOM', 'GARAGE', 'LIVING_ROOM', 'KITCHEN', 'BEDROOM', 'BATHROOM'
+]);
+const cluedoCoordSchema = z.object({
+  row: nonnegativeInt.max(23),
+  col: nonnegativeInt.max(23)
+});
+const cluedoDestinationSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('ROOM'), roomId: cluedoRoomSchema }),
+  z.object({ kind: z.literal('CENTER') }),
+  z.object({ kind: z.literal('BONUS'), coord: cluedoCoordSchema }),
+  z.object({ kind: z.literal('CORRIDOR'), coord: cluedoCoordSchema }),
+]);
+
+export const cluedoActionSchema = z.discriminatedUnion('type', [
+  z.object({ ...baseAction, type: z.literal('ROLL_DICE') }),
+  z.object({ ...baseAction, type: z.literal('USE_PASSAGE'), targetRoom: cluedoRoomSchema }),
+  z.object({ ...baseAction, type: z.literal('STAY_AND_SUGGEST') }),
+  z.object({ ...baseAction, type: z.literal('MOVE'), destination: cluedoDestinationSchema }),
+  z.object({
+    ...baseAction,
+    type: z.literal('MAKE_SUGGESTION'),
+    suspect: cluedoSuspectSchema,
+    weapon: cluedoWeaponSchema,
+    room: cluedoRoomSchema,
+  }),
+  z.object({ ...baseAction, type: z.literal('SHOW_CARD'), cardId: cluedoCardSchema }),
+  z.object({ ...baseAction, type: z.literal('PEEK_MYSTERY_CARD'), slotIndex: nonnegativeInt.max(3) }),
+  z.object({ ...baseAction, type: z.literal('RESOLVE_BONUS_MOVE_ANYWHERE'), targetSpace: cluedoBoardSpaceSchema }),
+  z.object({ ...baseAction, type: z.literal('RESOLVE_BONUS_TARGET'), targetPlayerId: idSchema }),
+  z.object({
+    ...baseAction,
+    type: z.literal('RESOLVE_BONUS_PEEK'),
+    targetPlayerId: idSchema,
+    cardIndex: nonnegativeInt.max(10),
+  }),
+  z.object({
+    ...baseAction,
+    type: z.literal('MAKE_ACCUSATION'),
+    suspect: cluedoSuspectSchema,
+    weapon: cluedoWeaponSchema,
+    room: cluedoRoomSchema,
+  }),
+  z.object({ ...baseAction, type: z.literal('END_TURN') }),
+  z.object({ ...baseAction, type: z.literal('FORCE_TIMEOUT_STEP') }),
+  z.object({ ...baseAction, type: z.literal('RESTART_GAME'), useRedBonusCards: z.boolean().optional() }),
+]);
+
+const ttrTrainColorSchema = z.enum([
+  'PURPLE',
+  'WHITE',
+  'BLUE',
+  'YELLOW',
+  'ORANGE',
+  'BLACK',
+  'RED',
+  'GREEN',
+]);
+
+export const ticketToRideActionSchema = z.discriminatedUnion('type', [
+  z.object({
+    ...baseAction,
+    type: z.literal('KEEP_TICKETS'),
+    ticketIds: z.array(idSchema).min(1).max(30),
+  }),
+  z.object({
+    ...baseAction,
+    type: z.literal('DRAW_TRAIN_CARD'),
+    source: z.union([z.literal('DECK'), nonnegativeInt.max(4)]),
+  }),
+  z.object({
+    ...baseAction,
+    type: z.literal('CLAIM_ROUTE'),
+    routeId: idSchema,
+    cardColor: ttrTrainColorSchema,
+    locomotives: nonnegativeInt.max(6),
+  }),
+  z.object({ ...baseAction, type: z.literal('DRAW_TICKETS') }),
+  z.object({ ...baseAction, type: z.literal('PASS_TURN') }),
+  z.object({ ...baseAction, type: z.literal('FORCE_TIMEOUT_STEP') }),
+  z.object({ ...baseAction, type: z.literal('RESTART_GAME') }),
+]);
+
 export const actionSchemaByGame: Record<GameType, z.ZodType> = {
   'monopoly': monopolyActionSchema,
   'catan': catanActionSchema,
   'scotland-yard': scotlandYardActionSchema,
   'night-of-the-ninja': nightOfTheNinjaActionSchema,
+  'cluedo': cluedoActionSchema,
+  'ticket-to-ride': ticketToRideActionSchema,
 };

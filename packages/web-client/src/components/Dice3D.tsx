@@ -15,11 +15,15 @@ export const Dice3D = memo(function Dice3D({ dice1, dice2, onAnimationEnd }: Pro
   }, [onAnimationEnd]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
+    let dismissTimer: number | null = null;
+    const rollTimer = window.setTimeout(() => {
       setIsRolling(false);
-      setTimeout(() => onAnimationEndRef.current(), 1500); // Allow time to see the result before dismissing
-    }, 1500); // 1.5 seconds rolling
-    return () => clearTimeout(timer);
+      dismissTimer = window.setTimeout(() => onAnimationEndRef.current(), 500);
+    }, 800);
+    return () => {
+      window.clearTimeout(rollTimer);
+      if (dismissTimer !== null) window.clearTimeout(dismissTimer);
+    };
   }, []);
 
   const getRotation = (value: number) => {
@@ -56,7 +60,11 @@ export const Dice3D = memo(function Dice3D({ dice1, dice2, onAnimationEnd }: Pro
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm pointer-events-none">
+    <div
+      onClick={() => onAnimationEndRef.current()}
+      title="Click to dismiss"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 backdrop-blur-sm cursor-pointer"
+    >
       <div className="flex gap-8 dice-container">
         {[dice1, dice2].map((diceValue, idx) => (
           <div 

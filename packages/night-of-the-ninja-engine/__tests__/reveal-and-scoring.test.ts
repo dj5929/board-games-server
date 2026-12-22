@@ -393,4 +393,48 @@ describe('Night of the Ninja — Reactions, House Reveal, Projections & Lifecycl
     expect(restarted.data.nextState.phase).toBe('DRAFT_PASS_1');
     expect(restarted.data.events.some(e => e.type === 'GAME_RESTARTED')).toBe(true);
   });
+
+  it('resolves FORCE_TIMEOUT_STEP across NIGHT_DECLARE, NIGHT_RESOLVE, REACT_WINDOW, and ROUND_SUMMARY', () => {
+    const p1 = playerId('p1');
+    const p2 = playerId('p2');
+    const p3 = playerId('p3');
+    const p4 = playerId('p4');
+    const rng = new DeterministicRNG([0.2]);
+
+    let state = setupShinobiState(
+      { p1: 'lotus-1', p2: 'crane-1', p3: 'lotus-2', p4: 'crane-2' },
+      { p1: ['blind-assassin-1'], p2: ['spy-1'], p3: [], p4: [] },
+      { nightStep: 'BLIND_ASSASSIN' }
+    );
+
+    // Timeout during NIGHT_DECLARE submits empty declaration
+    state = mustReduce(state, { type: 'DECLARE_NIGHT_CARDS', playerId: p1, cardIds: [card('blind-assassin-1').id] }, rng);
+    state = mustReduce(state, { type: 'FORCE_TIMEOUT_STEP', playerId: p2 }, rng);
+    state = mustReduce(state, { type: 'FORCE_TIMEOUT_STEP', playerId: p3 }, rng);
+    state = mustReduce(state, { type: 'FORCE_TIMEOUT_STEP', playerId: p4 }, rng);
+    expect(state.phase).toBe('NIGHT_RESOLVE');
+    expect(state.activePlayerId).toBe(p1);
+
+    // Timeout during NIGHT_RESOLVE picks a safe target -> opens REACT_WINDOW for p2
+    state = mustReduce(state, { type: 'FORCE_TIMEOUT_STEP', playerId: p1 }, rng);
+    expect(state.phase).toBe('REACT_WINDOW');
+    const victim = state.activePlayerId!;
+
+    // Timeout during REACT_WINDOW passes react -> completes SHINOBI / ROUND_SUMMARY
+    state = mustReduce(state, { type: 'FORCE_TIMEOUT_STEP', playerId: victim }, rng);
+    expect(state.phase).toBe('NIGHT_DECLARE');
+    expect(state.nightStep).toBe('SHINOBI');
+
+    for (const pid of state.pendingPlayers) {
+      state = mustReduce(state, { type: 'FORCE_TIMEOUT_STEP', playerId: pid }, rng);
+    }
+    expect(state.phase).toBe('ROUND_SUMMARY');
+
+    // Timeout during ROUND_SUMMARY advances NEXT_ROUND
+    for (const pid of [p1, p2, p3, p4]) {
+      state = mustReduce(state, { type: 'FORCE_TIMEOUT_STEP', playerId: pid }, rng);
+    }
+    expect(state.roundNumber).toBe(2);
+    expect(state.phase).toBe('DRAFT_PASS_1');
+  });
 });

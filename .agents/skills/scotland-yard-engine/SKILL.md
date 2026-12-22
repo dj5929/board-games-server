@@ -48,11 +48,12 @@ description: Use this skill when working on the Scotland Yard engine to understa
 - **`getStateForPlayer(state, playerId)`** (`packages/scotland-yard-engine/src/ScotlandYardEngine.ts`): Returns unchanged state to Mr. X (`playerOrder[0] === playerId`), on reveal turns (`mrXRevealedTurns.includes(mrXLog.length)`), or when `status === 'FINISHED'`. Otherwise scrubs Mr. X's `position` to `0` (not a real board node).
 - **`Room.deliverStateToConnections`** (`packages/server/src/Room.ts`): Projects state per recipient when `getStateForPlayer` differs from raw/spectator state, ensuring Mr. X's position never leaks to detective or spectator sockets.
 
-### Shared / Same-Board Visibility (`ScotlandYardBoard.tsx`)
+### Shared / Same-Board Visibility (`ScotlandYardBoard.tsx` & `ScotlandYardRoom.tsx`)
 - When **everyone plays on one shared board** (hot-seat: `localPlayerIds.length > 1`), Mr. X's token is **hidden** except when:
   - It is a reveal turn (`mrXRevealedTurns`), OR
-  - It is Mr. X's own active turn (he must see his location to move), OR
+  - It is Mr. X's own active turn and Mr. X has confirmed the pass-the-device privacy curtain (`mrXTurnRevealed`), OR
   - The game is finished.
+- In multi-human hot-seat (`humanLocalIds.length > 1`), `ScotlandYardRoom.tsx` covers the board with a pass-the-device privacy curtain at the start of each Mr. X turn and synchronizes `HOTSEAT_VIEWER` so Mr. X's true position is only projected after Mr. X confirms.
 - When Mr. X is hidden, a `MrXShadow` indicator ("Mr. X is on the move...") is rendered in place of his token.
 - For **private / online** single-player views: a detective viewer only sees Mr. X on reveal turns or after game over; a lone Mr. X viewer always sees his own position (the server already delivers his projected true state).
 - The sidebar (`ScotlandYardRoom.tsx`) shows the Mr. X travel log, per-local-player ticket inventories (secret/double only for Mr. X), and supports node-number entry with a ticket dropdown and double-move mode — the map itself is display-only (movement is dispatched via the node input / auto-deduced tickets).

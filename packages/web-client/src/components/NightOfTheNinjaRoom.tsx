@@ -15,6 +15,7 @@ import { RulebookModal } from './RulebookModal';
 import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
 import { useToasts } from '../hooks/useToasts';
 import { SoundEngine } from '../utils/SoundEngine';
+import { clearStoredSession } from '../utils/session';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 const WS_URL = API_URL.replace(/^http/, 'ws');
@@ -143,6 +144,11 @@ export function NightOfTheNinjaRoom({
   const wsRef = useRef<WebSocket | null>(null);
   const botSeatsRef = useRef<string[]>([]);
   const stepKeyRef = useRef<string>('');
+  const localPlayerIdsKey = localPlayerIds.join(',');
+  const stableLocalPlayerIds = useMemo(
+    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
+    [localPlayerIdsKey]
+  );
 
   const reversedEventLog = useMemo(() => [...eventLog].reverse(), [eventLog]);
   const humanLocalIds = useMemo(
@@ -175,10 +181,11 @@ export function NightOfTheNinjaRoom({
 
   useEffect(() => {
     let isActive = true;
+    const primaryPlayerId = stableLocalPlayerIds[0];
     const ws = new WebSocket(
       isSpectator
         ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${localPlayerIds[0]}&token=${sessionToken}`
+        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
     );
     wsRef.current = ws;
 
@@ -197,7 +204,7 @@ export function NightOfTheNinjaRoom({
           setServerViewerId(data.viewerPlayerId);
         }
         const nextState = data.state as NightOfTheNinjaState;
-        const nextHumans = localPlayerIds.filter(id => !nextBots.includes(id));
+        const nextHumans = stableLocalPlayerIds.filter(id => !nextBots.includes(id));
         if (!isSpectator && nextHumans.length > 1) {
           const nextNeeded = getNeededHotSeatPlayer(nextState, nextHumans);
           setRevealedSeat(prev => (prev && prev === nextNeeded ? prev : null));
@@ -258,7 +265,8 @@ export function NightOfTheNinjaRoom({
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      if (ev?.code === 1008) clearStoredSession();
       if (isActive) setError('Connection lost to game room.');
     };
 
@@ -266,7 +274,7 @@ export function NightOfTheNinjaRoom({
       isActive = false;
       ws.close();
     };
-  }, [roomId, localPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
+  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
 
   const dispatch = (action: unknown) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -279,9 +287,9 @@ export function NightOfTheNinjaRoom({
   };
 
   const toastOverlay = (
-    <div className="fixed bottom-6 right-6 flex flex-col gap-2 z-50 pointer-events-none">
+    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
       {toasts.map(t => (
-        <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up">
+        <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
           {t.msg}
         </div>
       ))}
@@ -838,7 +846,7 @@ export function NightOfTheNinjaRoom({
 
       {/* Event Log Drawer */}
       {showEventLog && (
-        <div className="fixed top-20 left-4 md:left-8 w-80 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden">
+        <div className="fixed top-20 left-4 md:left-8 w-[calc(100vw-2rem)] sm:w-80 max-h-96 bg-gray-900/95 backdrop-blur border border-gray-600 rounded-xl shadow-2xl z-40 flex flex-col overflow-hidden">
           <div className="bg-gray-800 p-3 border-b border-gray-700 flex justify-between items-center">
             <h3 className="font-bold text-gray-200">Event Log</h3>
             <button onClick={() => setShowEventLog(false)} className="text-gray-400 hover:text-white text-xl leading-none">
@@ -874,7 +882,7 @@ export function NightOfTheNinjaRoom({
 
       {state.status === 'FINISHED' && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-gray-900 border-2 border-yellow-500 p-8 rounded-3xl shadow-2xl max-w-lg w-full text-center space-y-4">
+          <div className="bg-gray-900 border-2 border-yellow-500 p-6 md:p-8 rounded-3xl shadow-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto text-center space-y-4">
             <h2 className="text-4xl font-black uppercase tracking-widest text-yellow-400">Game Over</h2>
             <p className="text-xl font-bold text-white">
               {state.winners.length === 1

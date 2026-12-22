@@ -43,4 +43,32 @@ describe('useToasts', () => {
     act(() => vi.advanceTimersByTime(500));
     expect(result.current.toasts).toHaveLength(0);
   });
+
+  it('clears pending dismiss timers on unmount', () => {
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    const { result, unmount } = renderHook(() => useToasts(500));
+    act(() => {
+      result.current.addToast('unmount me');
+    });
+    unmount();
+    expect(clearSpy).toHaveBeenCalled();
+    clearSpy.mockRestore();
+  });
+
+  it('caps simultaneous visible toasts at 5', () => {
+    const { result } = renderHook(() => useToasts(4000));
+    act(() => {
+      for (let i = 1; i <= 7; i++) {
+        result.current.addToast(`toast-${i}`);
+      }
+    });
+    expect(result.current.toasts).toHaveLength(5);
+    expect(result.current.toasts.map(t => t.msg)).toEqual([
+      'toast-3',
+      'toast-4',
+      'toast-5',
+      'toast-6',
+      'toast-7',
+    ]);
+  });
 });

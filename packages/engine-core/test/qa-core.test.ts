@@ -28,10 +28,12 @@ describe('QA core: game configuration invariants', () => {
     monopoly: { label: 'Monopoly', min: 2, max: 8 },
     catan: { label: 'Catan', min: 3, max: 4 },
     'scotland-yard': { label: 'Scotland Yard', min: 3, max: 6 },
-    'night-of-the-ninja': { label: 'Night of the Ninja', min: 4, max: 11 }
+    'night-of-the-ninja': { label: 'Night of the Ninja', min: 4, max: 11 },
+    cluedo: { label: 'Cluedo', min: 2, max: 6 },
+    'ticket-to-ride': { label: 'Ticket to Ride', min: 2, max: 5 }
   };
 
-  it('exposes exactly the four supported games with valid bounds', () => {
+  it('exposes the six supported games with valid bounds', () => {
     expect(Object.keys(GAME_CONFIGS).sort()).toEqual(Object.keys(expected).sort());
     for (const [gameType, spec] of Object.entries(expected) as Array<[GameType, typeof expected[GameType]]>) {
       const config = GAME_CONFIGS[gameType];

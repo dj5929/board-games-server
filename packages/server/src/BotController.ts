@@ -2,24 +2,16 @@ import type { IGameEngine, IGameState, IPlayerAction, IGameEvent } from '@packag
 import type { IBotStrategy } from '@packages/ai';
 import type { Room } from './Room';
 import type { RoomManager } from './RoomManager';
+import { resolveBotCandidates, type GenericRoomState } from './gameAdapters';
 
 type BotRoom = Room<IGameState, IPlayerAction, IGameEvent>;
-
-type BotRoomState = IGameState & {
-  activePlayerId?: string | null;
-  currentPlayerIndex?: number;
-  players?: ReadonlyArray<{ id: string }>;
-  status: string;
-  phase?: string;
-  turnPhase?: string;
-  pendingDiscards?: Readonly<Record<string, number>>;
-  activeTrade?: { toPlayerId?: string } | null;
-  pendingPlayers?: readonly string[];
-};
+type BotRoomState = GenericRoomState;
 
 export interface IBotControllerOptions {
   /** Sweep interval in milliseconds when `start()` is active (default: 1000ms). */
   tickIntervalMs?: number;
+  /** Event-driven wakeup delay in milliseconds after a bot-room state change (default: 250ms). */
+  wakeupDelayMs?: number;
 }
 
 /**
@@ -36,8 +28,10 @@ export interface IBotControllerOptions {
 export class BotController {
   private strategies = new Map<string, IBotStrategy<IGameState, IPlayerAction, IGameEvent>>();
   private tickTimer: ReturnType<typeof setInterval> | null = null;
+  private scheduledWakeups = new Map<BotRoom, ReturnType<typeof setTimeout>>();
   private idleStates = new WeakMap<BotRoom, IGameState>();
   private readonly tickIntervalMs: number;
+  private readonly wakeupDelayMs: number;
 
   constructor(
     private readonly roomManager: Pick<RoomManager, 'allRooms'> & Partial<Pick<RoomManager, 'botRooms'>>,
@@ -45,6 +39,8 @@ export class BotController {
   ) {
     const interval = options.tickIntervalMs ?? 1000;
     this.tickIntervalMs = Number.isFinite(interval) && interval > 0 ? Math.max(10, interval) : 1000;
+    const wakeup = options.wakeupDelayMs ?? 250;
+    this.wakeupDelayMs = Number.isFinite(wakeup) && wakeup >= 0 ? wakeup : 250;
   }
 
   public registerStrategy(
@@ -67,6 +63,25 @@ export class BotController {
       clearInterval(this.tickTimer);
       this.tickTimer = null;
     }
+    for (const timer of this.scheduledWakeups.values()) {
+      clearTimeout(timer);
+    }
+    this.scheduledWakeups.clear();
+  }
+
+  /** Schedule a fast event-driven single-room check after a bot-room dispatch. */
+  public scheduleRoom(room: BotRoom, delayMs: number = this.wakeupDelayMs): void {
+    if (!this.tickTimer) return;
+    if (this.scheduledWakeups.has(room)) return;
+    const timer = setTimeout(() => {
+      this.scheduledWakeups.delete(room);
+      if (!this.tickTimer) return;
+      this.tickRoom(room);
+    }, delayMs);
+    if (timer.unref) {
+      timer.unref();
+    }
+    this.scheduledWakeups.set(room, timer);
   }
 
   /** Run one sweep over live bot rooms (falls back to allRooms for mocks). */
@@ -80,50 +95,7 @@ export class BotController {
   }
 
   private resolveBotActorIds(room: BotRoom, state: BotRoomState): string[] {
-    // Incoming trade offers require a response from the recipient even when it is
-    // still the proposer's turn.
-    const tradeRecipient = state.activeTrade?.toPlayerId;
-    if (tradeRecipient && room.isBot(tradeRecipient)) {
-      return [tradeRecipient];
-    }
-
-    // Catan DISCARD_PHASE blocks on any player with pending discards, not just
-    // the player who rolled 7.
-    if (state.turnPhase === 'DISCARD_PHASE' && state.pendingDiscards) {
-      const discarders: string[] = [];
-      for (const [discarderId, count] of Object.entries(state.pendingDiscards)) {
-        if (count > 0 && room.isBot(discarderId)) {
-          discarders.push(discarderId);
-        }
-      }
-      if (discarders.length > 0) return discarders;
-    }
-
-    // Simultaneous-action phases (e.g. Night of the Ninja drafting/declarations/ROUND_SUMMARY)
-    // list every actor that still needs to submit in `pendingPlayers`.
-    if (Array.isArray(state.pendingPlayers) && state.pendingPlayers.length > 0) {
-      // Never let bots ready up or advance past ROUND_SUMMARY while any human seat
-      // is still pending confirmation; once humans confirm (or in all-bot rooms),
-      // bots finish the step on the next tick.
-      if (
-        state.phase === 'ROUND_SUMMARY' &&
-        state.pendingPlayers.some(id => !room.isBot(id))
-      ) {
-        return [];
-      }
-      return state.pendingPlayers.filter(id => room.isBot(id));
-    }
-
-    // Games that track `activePlayerId` explicitly (including `null` during
-    // simultaneous or finished phases) must not fall back to players[0].
-    if (state.activePlayerId !== undefined) {
-      return state.activePlayerId && room.isBot(state.activePlayerId)
-        ? [state.activePlayerId]
-        : [];
-    }
-
-    const indexedId = state.players?.[state.currentPlayerIndex ?? 0]?.id;
-    return indexedId && room.isBot(indexedId) ? [indexedId] : [];
+    return resolveBotCandidates(state, id => room.isBot(id));
   }
 
   private tickRoom(room: BotRoom): void {

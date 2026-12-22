@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import React, { memo, useMemo } from 'react';
 import type { ICatanState, Hex, ResourceType, Vertex, Edge } from '@packages/catan-engine';
 
 interface Props {
@@ -30,17 +30,23 @@ function getHexCoordinates(q: number, r: number) {
   return { x: x + BOARD_OFFSET_X, y: y + BOARD_OFFSET_Y };
 }
 
+const coordsCache = new Map<string, { x: number; y: number; hexes: { x: number; y: number }[] }>();
+
 function getCoordsFromId(id: string) {
+  const cached = coordsCache.get(id);
+  if (cached) return cached;
   const hexes = id.split('|').map(h => {
     const [q, r] = h.split(',').map(Number);
     return getHexCoordinates(q, r);
   });
   const x = hexes.reduce((sum, h) => sum + h.x, 0) / hexes.length;
   const y = hexes.reduce((sum, h) => sum + h.y, 0) / hexes.length;
-  return { x, y, hexes };
+  const result = { x, y, hexes };
+  coordsCache.set(id, result);
+  return result;
 }
 
-const HexPolygon = memo(function HexPolygon({ hex, onClick, isClickable }: { hex: Hex, onClick?: () => void, isClickable?: boolean }) {
+const HexPolygon = memo(function HexPolygon({ hex, onHexClick, isClickable }: { hex: Hex, onHexClick?: (hexId: string) => void, isClickable?: boolean }) {
   const { x, y } = getHexCoordinates(hex.q, hex.r);
   const points = Array.from({ length: 6 }).map((_, i) => {
     const angle_deg = 60 * i - 30;
@@ -49,7 +55,7 @@ const HexPolygon = memo(function HexPolygon({ hex, onClick, isClickable }: { hex
   }).join(' ');
 
   return (
-    <g className={`hover:opacity-90 transition-opacity group ${isClickable ? 'cursor-pointer' : ''}`} onClick={isClickable ? onClick : undefined}>
+    <g className={`hover:opacity-90 transition-opacity group ${isClickable ? 'cursor-pointer' : ''}`} onClick={isClickable && onHexClick ? () => onHexClick(hex.id) : undefined}>
       <polygon 
         points={points} 
         fill={RESOURCE_COLORS[hex.resource]} 
@@ -78,14 +84,14 @@ const HexPolygon = memo(function HexPolygon({ hex, onClick, isClickable }: { hex
   );
 });
 
-const VertexNode = memo(function VertexNode({ vertex, colors, buildMode, onClick }: { vertex: Vertex, colors: Record<string, string>, buildMode: 'SETTLEMENT' | 'ROAD' | 'CITY' | null, onClick: () => void }) {
+const VertexNode = memo(function VertexNode({ vertex, colors, buildMode, onVertexClick }: { vertex: Vertex, colors: Record<string, string>, buildMode: 'SETTLEMENT' | 'ROAD' | 'CITY' | null, onVertexClick: (vertexId: string) => void }) {
   const { x, y } = getCoordsFromId(vertex.id);
   const isClickable = buildMode === 'SETTLEMENT' || (buildMode === 'CITY' && vertex.building === 'SETTLEMENT');
   
   if (!vertex.building && !isClickable) return null;
   
   return (
-    <g transform={`translate(${x}, ${y})`} onClick={isClickable ? onClick : undefined} className={isClickable ? "cursor-pointer hover:scale-150 transition-transform origin-center" : ""}>
+    <g transform={`translate(${x}, ${y})`} onClick={isClickable ? () => onVertexClick(vertex.id) : undefined} className={isClickable ? "cursor-pointer hover:scale-150 transition-transform origin-center" : ""}>
       {!vertex.building && isClickable && (
         <circle r="12" fill="white" fillOpacity="0.5" stroke="#fbbf24" strokeWidth="2" className="animate-pulse" />
       )}
@@ -99,7 +105,7 @@ const VertexNode = memo(function VertexNode({ vertex, colors, buildMode, onClick
   );
 });
 
-const EdgeNode = memo(function EdgeNode({ edge, colors, buildMode, onClick }: { edge: Edge, colors: Record<string, string>, buildMode: 'SETTLEMENT' | 'ROAD' | 'CITY' | null, onClick: () => void }) {
+const EdgeNode = memo(function EdgeNode({ edge, colors, buildMode, onEdgeClick }: { edge: Edge, colors: Record<string, string>, buildMode: 'SETTLEMENT' | 'ROAD' | 'CITY' | null, onEdgeClick: (edgeId: string) => void }) {
   const { x, y, hexes } = getCoordsFromId(edge.id);
   const isClickable = buildMode === 'ROAD' && !edge.owner;
 
@@ -127,7 +133,7 @@ const EdgeNode = memo(function EdgeNode({ edge, colors, buildMode, onClick }: { 
         </g>
       )}
       
-      <g transform={`rotate(${angle})`} onClick={isClickable ? onClick : undefined} className={isClickable ? "cursor-pointer hover:scale-125 transition-transform" : ""}>
+      <g transform={`rotate(${angle})`} onClick={isClickable ? () => onEdgeClick(edge.id) : undefined} className={isClickable ? "cursor-pointer hover:scale-125 transition-transform" : ""}>
         {!edge.owner && isClickable && (
           <rect x="-4" y="-20" width="8" height="40" fill="white" fillOpacity="0.5" stroke="#fbbf24" strokeWidth="2" rx="4" className="animate-pulse" />
         )}
@@ -140,8 +146,13 @@ const EdgeNode = memo(function EdgeNode({ edge, colors, buildMode, onClick }: { 
 });
 
 export const CatanBoard = memo(function CatanBoard({ state, playerId: _playerId, buildMode, onVertexClick, onEdgeClick, onHexClick, children }: Props) {
+  const players = state?.players;
+  const playerColors = useMemo(
+    () => (players ? Object.fromEntries(players.map(p => [p.id, p.color])) : {}),
+    [players]
+  );
+
   if (!state) return null;
-  const playerColors = Object.fromEntries(state.players.map(p => [p.id, p.color]));
 
   return (
     <div className="w-full flex flex-col lg:flex-row gap-6 relative">
@@ -154,7 +165,7 @@ export const CatanBoard = memo(function CatanBoard({ state, playerId: _playerId,
               <HexPolygon 
                 key={hex.id} 
                 hex={hex} 
-                onClick={onHexClick ? () => onHexClick(hex.id) : undefined} 
+                onHexClick={onHexClick} 
                 isClickable={!!onHexClick && !hex.hasRobber} 
               />
             ))}
@@ -162,13 +173,13 @@ export const CatanBoard = memo(function CatanBoard({ state, playerId: _playerId,
           
           <g id="edges">
             {Object.values(state.board.edges).map(edge => (
-              <EdgeNode key={edge.id} edge={edge} colors={playerColors} buildMode={buildMode} onClick={() => onEdgeClick(edge.id)} />
+              <EdgeNode key={edge.id} edge={edge} colors={playerColors} buildMode={buildMode} onEdgeClick={onEdgeClick} />
             ))}
           </g>
           
           <g id="vertices">
             {Object.values(state.board.vertices).map(vertex => (
-              <VertexNode key={vertex.id} vertex={vertex} colors={playerColors} buildMode={buildMode} onClick={() => onVertexClick(vertex.id)} />
+              <VertexNode key={vertex.id} vertex={vertex} colors={playerColors} buildMode={buildMode} onVertexClick={onVertexClick} />
             ))}
           </g>
         </svg>

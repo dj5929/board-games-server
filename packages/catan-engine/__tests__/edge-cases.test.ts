@@ -520,4 +520,38 @@ describe('CatanEngine - Edge Cases & Phase E Features', () => {
     expect(CatanEngine.reduce(discardState, badDiscard, rng).success).toBe(false);
   });
 
+  it('rejects PLAY_KNIGHT and BUY_DEV_CARD in reduce outside MAIN_TURN', () => {
+    const rng = new DeterministicRNG([0.5]);
+    const state = initMainTurn([playerId('p1'), playerId('p2'), playerId('p3')], rng);
+    (state as any).players[0].resources = { WOOD: 5, BRICK: 5, SHEEP: 5, WHEAT: 5, ORE: 5 };
+    (state as any).players[0].developmentCards = [{ id: 'k1', type: 'KNIGHT', boughtThisTurn: false }];
+    const targetHex = state.board.hexes.find(h => !h.hasRobber)!;
+    const robberState = { ...state, turnPhase: 'ROBBER_PLACEMENT' as const };
+
+    expect(CatanEngine.isValidAction(robberState, { type: 'BUY_DEV_CARD', playerId: playerId('p1') })).toBe(false);
+    expect(CatanEngine.reduce(robberState, { type: 'BUY_DEV_CARD', playerId: playerId('p1') }, rng).success).toBe(false);
+
+    expect(CatanEngine.isValidAction(robberState, { type: 'PLAY_KNIGHT', playerId: playerId('p1'), hexId: targetHex.id })).toBe(false);
+    expect(CatanEngine.reduce(robberState, { type: 'PLAY_KNIGHT', playerId: playerId('p1'), hexId: targetHex.id }, rng).success).toBe(false);
+  });
+
+  it('handles development card deck exhaustion and robber movement without adjacent victims', () => {
+    const rng = new DeterministicRNG([0.5]);
+    let state = initMainTurn([playerId('p1'), playerId('p2'), playerId('p3')], rng);
+    (state as any).players[0].resources = { WOOD: 0, BRICK: 0, SHEEP: 2, WHEAT: 2, ORE: 2 };
+    (state as any).players[0].developmentCards = [{ id: 'k1', type: 'KNIGHT', boughtThisTurn: false }];
+    (state as any).devCardDeck = [];
+
+    const emptyDeckRes = CatanEngine.reduce(state, { type: 'BUY_DEV_CARD', playerId: playerId('p1') }, rng);
+    expect(emptyDeckRes.success).toBe(false);
+    if (!emptyDeckRes.success) expect(emptyDeckRes.error).toBe('Development card deck is empty');
+
+    const emptyHex = state.board.hexes.find(h => !h.hasRobber)!;
+    const knightRes = CatanEngine.reduce(state, { type: 'PLAY_KNIGHT', playerId: playerId('p1'), hexId: emptyHex.id }, rng);
+    expect(knightRes.success).toBe(true);
+    if (!knightRes.success) return;
+    expect(knightRes.data.nextState.board.hexes.find(h => h.id === emptyHex.id)!.hasRobber).toBe(true);
+    expect(knightRes.data.events.some(e => e.type === 'STOLEN_RESOURCE')).toBe(false);
+  });
+
 });

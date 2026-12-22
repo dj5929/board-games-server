@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import type { ScotlandYardState, TransportType, PlayerRole } from '@packages/scotland-yard-engine';
 import { deduceTicketForMove } from '@packages/scotland-yard-engine';
 import { ScotlandYardBoard } from './ScotlandYardBoard';
@@ -7,6 +7,7 @@ import { TurnTimer, type TurnTimerMeta } from './TurnTimer';
 import { RoomChat, type ChatMessage } from './RoomChat';
 import { RoomInvite } from './RoomInvite';
 import { useToasts } from '../hooks/useToasts';
+import { clearStoredSession } from '../utils/session';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 const WS_URL = API_URL.replace(/^http/, 'ws');
@@ -33,16 +34,26 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
   const [skipNotice, setSkipNotice] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [showChat, setShowChat] = useState(false);
+  const [botSeats, setBotSeats] = useState<string[]>([]);
+  const [serverViewerId, setServerViewerId] = useState<string | null>(null);
+  const [mrXTurnRevealed, setMrXTurnRevealed] = useState(false);
   const { toasts, addToast } = useToasts();
   const isSpectator = !!spectatorId;
   const wsRef = useRef<WebSocket | null>(null);
+  const turnKeyRef = useRef('');
+  const localPlayerIdsKey = localPlayerIds.join(',');
+  const stableLocalPlayerIds = useMemo(
+    () => (localPlayerIdsKey ? localPlayerIdsKey.split(',') : []),
+    [localPlayerIdsKey]
+  );
 
   useEffect(() => {
     let isActive = true;
+    const primaryPlayerId = stableLocalPlayerIds[0];
     const ws = new WebSocket(
       isSpectator
         ? `${WS_URL}/rooms/${roomId}/ws?spectatorId=${spectatorId}&token=${sessionToken}`
-        : `${WS_URL}/rooms/${roomId}/ws?playerId=${localPlayerIds[0]}&token=${sessionToken}`
+        : `${WS_URL}/rooms/${roomId}/ws?playerId=${primaryPlayerId}&token=${sessionToken}`
     );
     wsRef.current = ws;
 
@@ -50,9 +61,17 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
       const data = JSON.parse(event.data);
       if (data.type === 'STATE_UPDATE') {
         if (isActive) {
+          const nextState = data.state as ScotlandYardState;
+          const nextTurnKey = `${nextState.currentTurn}:${nextState.activePlayerId}`;
+          if (turnKeyRef.current !== nextTurnKey) {
+            turnKeyRef.current = nextTurnKey;
+            setMrXTurnRevealed(false);
+          }
+          if (Array.isArray(data.botSeats)) setBotSeats(data.botSeats);
+          if (typeof data.viewerPlayerId === 'string') setServerViewerId(data.viewerPlayerId);
           setTurnTimer(data.timer);
           setSpectatorCount(data.spectatorCount ?? 0);
-          setState(data.state);
+          setState(nextState);
         }
       } else if (data.type === 'ACTION_REJECTED') {
         addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
@@ -87,7 +106,8 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
       }
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      if (ev?.code === 1008) clearStoredSession();
       if (isActive) setError('Connection lost to game room.');
     };
 
@@ -95,7 +115,34 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
       isActive = false;
       ws.close();
     };
-  }, [roomId, localPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
+  }, [roomId, stableLocalPlayerIds, isSpectator, spectatorId, sessionToken, addToast]);
+
+  const humanLocalIds = useMemo(
+    () => stableLocalPlayerIds.filter(id => !botSeats.includes(id)),
+    [stableLocalPlayerIds, botSeats]
+  );
+  const isHotSeatMultiHuman = !isSpectator && humanLocalIds.length > 1;
+  const mrXPlayer = state?.players.find(p => p.role === 'MR_X');
+  const isMrXTurn = Boolean(
+    state && mrXPlayer && state.activePlayerId === mrXPlayer.id && humanLocalIds.includes(mrXPlayer.id)
+  );
+  const showMrXCurtain = Boolean(
+    state &&
+    state.status === 'IN_PROGRESS' &&
+    isHotSeatMultiHuman &&
+    isMrXTurn &&
+    !mrXTurnRevealed
+  );
+
+  // Synchronize HOTSEAT_VIEWER so Mr. X's true position is only projected when Mr. X reveals their turn.
+  useEffect(() => {
+    if (!isHotSeatMultiHuman || !state || state.status !== 'IN_PROGRESS' || !mrXPlayer) return;
+    const detectiveSeat = humanLocalIds.find(id => id !== mrXPlayer.id) ?? null;
+    const desiredViewer = isMrXTurn && mrXTurnRevealed ? mrXPlayer.id : detectiveSeat;
+    if (desiredViewer && serverViewerId !== desiredViewer && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: desiredViewer }));
+    }
+  }, [isHotSeatMultiHuman, state, mrXPlayer, humanLocalIds, isMrXTurn, mrXTurnRevealed, serverViewerId]);
 
   const dispatch = (action: any) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -138,7 +185,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
 
     const targetNode = parseInt(nodeInput, 10);
     if (isNaN(targetNode)) {
-      alert("Invalid node number");
+      addToast('Invalid node number');
       return;
     }
 
@@ -152,7 +199,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
     }
 
     if (!ticketToUse) {
-      alert("Invalid move: Cannot reach node " + targetNode + " with the selected ticket, node is occupied, or insufficient tickets.");
+      addToast(`Invalid move: Cannot reach node ${targetNode} with the selected ticket, node is occupied, or insufficient tickets.`);
       return;
     }
 
@@ -184,9 +231,9 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
   }
 
   const toastOverlay = (
-    <div className="fixed bottom-6 right-6 flex flex-col gap-2 z-50 pointer-events-none">
+    <div className="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 max-w-sm flex flex-col gap-2 z-50 pointer-events-none">
       {toasts.map(t => (
-        <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up">
+        <div key={t.id} className="bg-gray-800 text-white border border-gray-600 px-4 py-3 rounded-xl shadow-2xl animate-fade-in-up break-words">
           {t.msg}
         </div>
       ))}
@@ -212,9 +259,9 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
 
   return (
     <>
-      <div className="w-full max-w-[95vw] h-[calc(100dvh-1.5rem)] flex gap-4 overflow-hidden relative">
+      <div className="w-full max-w-[95vw] lg:h-[calc(100dvh-1.5rem)] flex flex-col lg:flex-row gap-4 lg:overflow-hidden relative">
       {/* Sidebar: Turn info & Tickets */}
-      <div className="w-96 min-w-96 shrink-0 bg-gray-800 rounded-2xl p-4 flex flex-col shadow-xl border border-gray-700 overflow-y-auto">
+      <div className="w-full lg:w-96 lg:min-w-96 shrink-0 bg-gray-800 rounded-2xl p-4 flex flex-col shadow-xl border border-gray-700 overflow-y-auto">
          <div className="flex items-center justify-between mb-2 border-b border-gray-700 pb-2">
            {roomCode && <RoomInvite roomCode={roomCode} />}
            <h2 className="text-xl font-bold">Turn {state.currentTurn}</h2>
@@ -314,7 +361,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
                   value={selectedTicket} 
                   onChange={(e) => setSelectedTicket(e.target.value as TransportType | 'auto')}
                   className="w-full bg-gray-900 border border-gray-700 rounded p-1.5 text-sm text-white focus:outline-none focus:border-blue-500"
-                  disabled={!isLocalActive}
+                  disabled={!isLocalActive || showMrXCurtain}
                 >
                   <option value="auto">Auto-deduce Ticket</option>
                   <option value="taxi">Taxi</option>
@@ -332,13 +379,13 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
                 onChange={(e) => setNodeInput(e.target.value)}
                 className="w-full bg-gray-900 border border-gray-700 rounded p-2 text-white"
                 placeholder={activePlayer?.role === 'MR_X' ? 'Hidden (Mr. X)' : 'Node #'}
-                disabled={!isLocalActive}
+                disabled={!isLocalActive || showMrXCurtain}
                 autoComplete="off"
                 inputMode="numeric"
               />
               <button
                 type="submit"
-                disabled={!isLocalActive || !nodeInput}
+                disabled={!isLocalActive || showMrXCurtain || !nodeInput}
                 className="bg-blue-600 hover:bg-blue-500 text-white font-bold py-2 px-4 rounded disabled:opacity-50"
               >
                 Move
@@ -347,7 +394,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
             
             {activePlayer?.role === 'MR_X' && (activePlayer?.tickets.double ?? 0) > 0 && (
                <button
-                 disabled={!isLocalActive}
+                 disabled={!isLocalActive || showMrXCurtain}
                  onClick={toggleDoubleMove}
                  className={`
                    mt-4 w-full py-2 rounded font-bold uppercase tracking-wider text-sm border-2 transition-all
@@ -385,11 +432,32 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
       </div>
 
       {/* Main Board Area */}
-      <div className="flex-1 flex flex-col">
+      <div className="flex-1 flex flex-col relative">
          <ScotlandYardBoard 
             state={state} 
             localPlayerIds={localPlayerIds}
+            hideMrX={showMrXCurtain}
          />
+         {showMrXCurtain && (
+           <div className="absolute inset-0 z-30 bg-gray-950/95 backdrop-blur-md rounded-2xl border-2 border-amber-500/70 flex flex-col items-center justify-center p-8 text-center gap-4">
+             <div className="text-xs uppercase tracking-widest text-amber-400 font-bold">
+               Pass the Device — Secret Mr. X Turn
+             </div>
+             <h2 className="text-2xl font-black text-white">
+               Hand device to Mr. X ({mrXPlayer?.id})
+             </h2>
+             <p className="text-sm text-gray-400 max-w-md">
+               Detectives should look away before revealing Mr. X’s current station and move controls.
+             </p>
+             <button
+               type="button"
+               onClick={() => setMrXTurnRevealed(true)}
+               className="px-6 py-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold shadow-lg"
+             >
+               Reveal Mr. X’s Position &amp; Controls
+             </button>
+           </div>
+         )}
       </div>
       </div>
 
@@ -405,7 +473,7 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
 
       {effectiveGameOver && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
-          <div className="bg-gray-900 border-2 border-yellow-500 p-8 md:p-12 rounded-3xl shadow-2xl max-w-lg w-full text-center">
+          <div className="bg-gray-900 border-2 border-yellow-500 p-6 md:p-12 rounded-3xl shadow-2xl max-w-lg w-full max-h-[90dvh] overflow-y-auto text-center">
             <h1 className="text-4xl md:text-5xl font-black uppercase tracking-widest mb-4 text-yellow-400">
               Game Over
             </h1>

@@ -5,11 +5,13 @@ import rateLimit from '@fastify/rate-limit';
 import { roomManager } from './RoomManager';
 import { Room, createChatMessage, generateRoomCode } from './Room';
 import { BotController } from './BotController';
-import { CatanBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot } from '@packages/ai';
+import { CatanBot, CluedoBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot, TicketToRideBot } from '@packages/ai';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
 import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
+import { CluedoEngine } from '@packages/cluedo-engine';
+import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
 import type { IGameEngine, IGameState, IPlayerAction, IGameEvent } from '@packages/engine-core';
 import { GAME_CONFIGS, isGameType } from '@packages/engine-core';
 import { actionSchemaByGame } from './schemas';
@@ -23,7 +25,9 @@ export const ENGINES: Record<string, IGameEngine<IGameState, IPlayerAction, IGam
   'monopoly': MonopolyEngine,
   'catan': CatanEngine,
   'scotland-yard': ScotlandYardEngine,
-  'night-of-the-ninja': NightOfTheNinjaEngine
+  'night-of-the-ninja': NightOfTheNinjaEngine,
+  'cluedo': CluedoEngine,
+  'ticket-to-ride': TicketToRideEngine
 };
 
 /** Global bot controller; drives AI seats in any live room. */
@@ -33,6 +37,8 @@ botController.registerStrategy('monopoly', new MonopolyBot());
 botController.registerStrategy('scotland-yard', new ScotlandYardBot());
 botController.registerStrategy('catan', new CatanBot());
 botController.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot());
+botController.registerStrategy('cluedo', new CluedoBot());
+botController.registerStrategy('ticket-to-ride', new TicketToRideBot());
 
 const DEFAULT_CORS_ORIGINS = ['http://localhost:5173', 'http://localhost:8080'];
 const HOST = process.env.HOST ?? '0.0.0.0';
@@ -46,16 +52,16 @@ const CORS_ORIGINS = (process.env.CORS_ORIGIN ?? DEFAULT_CORS_ORIGINS.join(','))
 /** Per-socket token bucket: refills `refillPerSec` tokens each second up to
  *  `maxBurst`, starting with `initial` tokens. Prevents chat/action spam from
  *  flooding the broadcast pipeline. */
-function createTokenBucket(maxBurst: number, refillPerSec: number, initial = maxBurst) {
+export function createTokenBucket(maxBurst: number, refillPerSec: number, initial = maxBurst) {
   let tokens = initial;
   let lastRefill = Date.now();
   return {
     consume(): boolean {
       const now = Date.now();
-      tokens += Math.floor((now - lastRefill) / 1000) * refillPerSec;
-      if (tokens > maxBurst) tokens = maxBurst;
+      const elapsedSec = Math.max(0, now - lastRefill) / 1000;
+      tokens = Math.min(maxBurst, tokens + elapsedSec * refillPerSec);
       lastRefill = now;
-      if (tokens <= 0) return false;
+      if (tokens < 1) return false;
       tokens -= 1;
       return true;
     }
@@ -338,7 +344,13 @@ export const buildApp = (logger: boolean = true) => {
           // same room (e.g. online joiners) stay strictly bound to their own id.
           let dispatchPlayerId: string = playerId;
           const claimedPlayerId = (action as { playerId?: string }).playerId;
-          if (room.isHotSeat && playerId === room.ownerPlayerId && claimedPlayerId && room.hasPlayer(claimedPlayerId)) {
+          if (
+            room.isHotSeat &&
+            playerId === room.ownerPlayerId &&
+            claimedPlayerId &&
+            room.hasPlayer(claimedPlayerId) &&
+            !room.isBot(claimedPlayerId)
+          ) {
             dispatchPlayerId = claimedPlayerId;
           }
           room.dispatch({ ...(action as object), playerId: dispatchPlayerId } as Parameters<typeof room.dispatch>[0]);
@@ -371,6 +383,7 @@ export const start = async () => {
     process.exit(1);
   }
   botController.start();
+  roomManager.setOnBotActivity(room => botController.scheduleRoom(room));
   // Rehydrate persisted rooms in the background so the server begins serving
   // immediately rather than delaying time-to-serve behind thousands of Redis
   // GETs. Rooms become joinable as they are restored. Errors are logged by the

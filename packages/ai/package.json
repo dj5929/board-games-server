@@ -7,9 +7,11 @@
   },
   "dependencies": {
     "@packages/catan-engine": "*",
+    "@packages/cluedo-engine": "*",
     "@packages/engine-core": "*",
     "@packages/monopoly-engine": "*",
     "@packages/night-of-the-ninja-engine": "*",
-    "@packages/scotland-yard-engine": "*"
+    "@packages/scotland-yard-engine": "*",
+    "@packages/ticket-to-ride-engine": "*"
   }
 }
