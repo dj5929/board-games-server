@@ -62,7 +62,7 @@ node ui-tests/ticket-to-ride.e2e.mjs
 node ui-tests/splendor.e2e.mjs
 ```
 
-Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpine` (or `redis-server --port 6379 --save "" --appendonly no`) with `REDIS_URL=redis://127.0.0.1:6379`. See `.agents/skills/ui-testing/SKILL.md` for E2E authoring conventions.
+Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpine` (or `redis-server --port 6379 --save "" --appendonly no`) with `REDIS_URL=redis://127.0.0.1:6379`. See `.agents/skills/boardgame-web-client/SKILL.md` for E2E authoring conventions.
 
 ---
 

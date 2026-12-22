@@ -23,6 +23,6 @@ A high-performance, browser-based multiplayer board game platform.
 │   ├── ai/                       # Bot strategies (Monopoly, Catan, Scotland Yard, Night of the Ninja, Cluedo, Ticket to Ride, Splendor)
 │   ├── server/                   # Fastify + WS server, rooms, gameAdapters, persistence, BotController
 │   └── web-client/               # React UI, Lobby, and Game Rooms
-├── scripts/                      # QA tooling (qa-mutation.mjs, qa-live-redis.mjs)
+├── scripts/                      # QA & dev tooling (qa-mutation.mjs, qa-live-redis.mjs, restart-servers.mjs)
 └── ui-tests/                     # Puppeteer E2E browser scripts
 ```

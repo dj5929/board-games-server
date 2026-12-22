@@ -48,6 +48,7 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 | `npm run lint --workspace web-client` | Lint `web-client` via `oxlint` |
 | `npm run build --workspace @packages/server` | Compile `@packages/server` to `dist/server.js` |
 | `npm run build --workspace web-client` | Type-check (`tsc -b`) and build `web-client` production bundle |
+| `npm run restart:servers` | Stop listeners on `:3000`/`:5173` and restart fresh dev servers (`scripts/restart-servers.mjs`; `--kill-only` supported) |
 | `node scripts/qa-mutation.mjs` | Run curated 24-mutant harness (requires clean target files) |
 | `npx tsx scripts/qa-live-redis.mjs` | Ephemeral `redis-server` persistence/SCAN/PubSub smoke test |
 | `node ui-tests/run-e2e.mjs all` | Run Chrome E2E across all 7 games (`rooms-browser`, `ai-bots`, `monopoly`, `catan`, `scotland-yard`, `night-of-the-ninja`, `cluedo`, `ticket-to-ride`, `splendor`) against `:3000` + `:5173` |
@@ -71,7 +72,7 @@ BoardGameServer/
 │   ├── server/                       # Fastify + WS server, Room/RoomManager, gameAdapters, Redis, BotController
 │   └── web-client/                   # React 19 + Vite 8 + Tailwind 4 frontend
 ├── ui-tests/                         # Puppeteer Chrome E2E scripts
-├── scripts/                          # qa-mutation.mjs, qa-live-redis.mjs
+├── scripts/                          # qa-mutation.mjs, qa-live-redis.mjs, restart-servers.mjs
 ├── docs/                             # ARCHITECTURE.md & TESTING.md
 ├── .github/workflows/                # ci.yml (CI) & deploy.yml (VPS Docker deploy)
 ├── docker-compose.yml                # redis + server + nginx client stack

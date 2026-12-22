@@ -10,7 +10,8 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "lint": "oxlint -c .oxlintrc.json packages/engine-core packages/monopoly-engine packages/catan-engine packages/scotland-yard-engine packages/night-of-the-ninja-engine packages/cluedo-engine packages/ticket-to-ride-engine packages/splendor-engine packages/server packages/ai",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "restart:servers": "node scripts/restart-servers.mjs"
   },
   "devDependencies": {
     "@types/ioredis-mock": "^8.2.8",
