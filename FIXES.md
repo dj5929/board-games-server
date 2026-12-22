@@ -1,21 +1,24 @@
 # Codebase Fixes & Audit Log
 
-Resolved defects, security/systems audit findings, and hardening fixes across the platform. For the 11 QA-tracked defects (`BUG-001`–`BUG-011`) and their 27 regression tests, see [docs/TESTING.md §4](docs/TESTING.md#4-defect-policy--register).
+Single source of truth for resolved QA-tracked defects (`BUG-001`–`BUG-011`), security/systems audit findings, and hardening fixes across the platform. See [docs/TESTING.md §3](docs/TESTING.md#3-qa-suite-inventory) for the regression test files and [.agents/rules/testing.md](.agents/rules/testing.md) for the known-defect policy.
 
 ---
 
 ## QA Defect Register (`BUG-001`–`BUG-011`, All Fixed)
 
-| ID | Area | Fix |
-| --- | --- | --- |
-| **BUG-001** | `engine-core` / `server.ts` | `isGameType()` and `ENGINES` lookup use `Object.prototype.hasOwnProperty.call`; prototype keys return `false` / `400`. |
-| **BUG-002** | `MonopolyEngine` | `isValidAction` checks `space.type === 'PROPERTY'`, `colorGroup`, and `housePrice` for `BUY_HOUSE`/`SELL_HOUSE`. |
-| **BUG-003, 005** | `NightOfTheNinjaEngine` | Added `default: return false;` in `isValidAction` and object/null guard on `action.payload` in `resolveCardActionValid`. |
-| **BUG-004** | `CatanEngine` | Added own-property `getOwn` helper for board/graph vertex and edge lookups so prototype keys return failed `Result`. |
-| **BUG-006, 010** | `Room.ts` / `server.ts` | Identity-checked `removeConnection`/`removeSpectatorConnection` prevent stale closes from evicting replacement sockets; `Room.safeSend()` isolates failing sends. |
-| **BUG-007, 008** | `server.ts` | `GET /rooms?gameType=<invalid>` returns `400`; HTTP routes registered inside an encapsulated `fastify.register(...)` plugin after `@fastify/rate-limit`. |
-| **BUG-009** | `CatanBot` | Added `BUILD_ROAD`, `PLAY_ROAD_BUILDING`/`YEAR_OF_PLENTY`/`MONOPOLY`, port-aware `bankTrade`, and abundance discards so all-bot games finish. |
-| **BUG-011** | `catan-engine/board.ts` | Filtered outer coastal edges using `isLandHex` (`adjacentHexes.filter(isLandHex).length === 1`) instead of `adjacentHexes.length === 1`, restoring all 9 maritime ports (`4× 3:1`, `5× 2:1`). |
+| ID | Severity | Area | Fix | Regression Tests |
+| --- | --- | --- | --- | ---: |
+| **BUG-001** | Medium | `engine-core` / `server.ts` | `isGameType()` and `ENGINES` lookup use `Object.prototype.hasOwnProperty.call`; prototype keys return `false` / `400`. | 5 engine-core + 3 server |
+| **BUG-002** | Medium | `MonopolyEngine` | `isValidAction` checks `space.type === 'PROPERTY'`, `colorGroup`, and `housePrice` for `BUY_HOUSE`/`SELL_HOUSE`. | 2 |
+| **BUG-003** | Low | `NightOfTheNinjaEngine` | Added `default: return false;` in `isValidAction` for unknown action types. | 3 |
+| **BUG-004** | Medium | `CatanEngine` | Added own-property `getOwn` helper for board/graph vertex and edge lookups so prototype keys return failed `Result`. | 6 |
+| **BUG-005** | Low | `NightOfTheNinjaEngine` | Added non-null object guard on `action.payload` in `resolveCardActionValid` before reading `subType`. | 1 |
+| **BUG-006** | High | `Room.ts` / `server.ts` | Identity-checked `removeConnection`/`removeSpectatorConnection` prevent stale closes from evicting replacement sockets. | 1 |
+| **BUG-007** | Low | `server.ts` | `GET /rooms?gameType=<invalid>` returns `400 Unknown game type`. | 1 |
+| **BUG-008** | Medium | `server.ts` | HTTP routes registered inside an encapsulated `fastify.register(...)` plugin after `@fastify/rate-limit` (100 req/min). | 1 |
+| **BUG-009** | Medium | `CatanBot` | Added `BUILD_ROAD`, `PLAY_ROAD_BUILDING`/`YEAR_OF_PLENTY`/`MONOPOLY`, port-aware `bankTrade`, and abundance discards so all-bot games finish. | 2 |
+| **BUG-010** | Medium | `Room.ts` | `Room.safeSend()` isolates per-socket write failures so healthy connections still receive frames. | 1 |
+| **BUG-011** | Medium | `catan-engine/board.ts` | Filtered outer coastal edges using `isLandHex` (`adjacentHexes.filter(isLandHex).length === 1`) instead of `adjacentHexes.length === 1`, restoring all 9 maritime ports (`4× 3:1`, `5× 2:1`). | 1 |
 
 ---
 

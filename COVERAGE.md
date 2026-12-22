@@ -1,6 +1,6 @@
 # Test Coverage Matrix
 
-Coverage is collected via **Vitest + `@vitest/coverage-v8`** (`all: false`, import-graph scope). See [docs/TESTING.md](docs/TESTING.md) for test layers, QA inventory, and the resolved `BUG-001`–`BUG-011` register.
+Single source of truth for current suite totals and **Vitest + `@vitest/coverage-v8`** metrics (`all: false`, import-graph scope). See [docs/TESTING.md](docs/TESTING.md) for test layers, commands, and per-file QA inventory, and [FIXES.md](FIXES.md) for the resolved `BUG-001`–`BUG-011` register.
 
 ```bash
 npm run test:cov
@@ -13,22 +13,7 @@ npm run test:cov
 - **Root total (`npm test`):** **77 files / 884 tests** — **884 passed**, **0 failed**, **0 skipped**. Typecheck, root + client `oxlint` (0 errors, 0 warnings), and server/client production builds pass.
 - **Overall V8 coverage:** **85.73% statements / 75.72% branches / 81.92% functions / 88.03% lines**.
 
-### QA Files by Package
-
-| Package | QA files | Tests | Passed | Defect regressions (`qa-known-defects`) |
-| --- | ---: | ---: | ---: | ---: |
-| `engine-core` | 2 | 13 | 13 | 5 (`BUG-001`) |
-| `monopoly-engine` | 2 | 26 | 26 | 2 (`BUG-002`) |
-| `catan-engine` | 2 | 25 | 25 | 7 (`BUG-004`, `BUG-011`) |
-| `scotland-yard-engine` | 1 | 32 | 32 | 0 |
-| `night-of-the-ninja-engine` | 2 | 33 | 33 | 4 (`BUG-003`, `BUG-005`) |
-| `cluedo-engine` | 1 | 2 | 2 | 0 |
-| `ticket-to-ride-engine` | 1 | 2 | 2 | 0 |
-| `splendor-engine` | 1 | 3 | 3 | 0 |
-| `ai` | 2 | 24 | 24 | 2 (`BUG-009`) |
-| `server` | 7 | 97 | 97 | 7 (`BUG-001`, `BUG-006`–`BUG-008`, `BUG-010`) |
-| `web-client` | 1 | 18 | 18 | 0 |
-| **Total** | **22** | **275** | **275** | **27** |
+> Per-file QA inventory and regression counts live in [docs/TESTING.md §3](docs/TESTING.md#3-qa-suite-inventory).
 
 ## Component Summary
 
@@ -55,4 +40,4 @@ npm run test:cov
 - **Engines & AI:** Covers `GAME_CONFIGS` bounds, seeded determinism, deep-freeze immutability, prototype-key/malformed action matrices, hidden-info `getStateForPlayer` projections, AFK timeout actions, `RESTART_GAME`, randomized legal walks, and full-bot game completion.
 - **`RedisStore.ts` (71.69%) & `server.ts` `start()`:** Default V8 runs omit `REDIS_URL` (using the in-memory fallback), so live `ioredis` branches are exercised functionally via `npx tsx scripts/qa-live-redis.mjs` and Redis-backed E2E runs.
 - **Large Room Shells (`GameRoom`, `CatanRoom`, `ScotlandYardRoom`, `NightOfTheNinjaRoom`, `CluedoRoom`, `TicketToRideRoom`, `SplendorRoom`):** Modals/managers are unit-tested with RTL; full multi-user room flows, UI elements, and edge cases across all 7 games are validated by the 9 Puppeteer suites in `ui-tests/`.
-- **Non-V8 Quality Gates:** 24/24 curated mutants killed (`scripts/qa-mutation.mjs`), live Redis smoke (`scripts/qa-live-redis.mjs`), and 9/9 browser E2E suites (`node ui-tests/run-e2e.mjs all`).
+- **Non-V8 Quality Gates:** Mutation harness, live Redis smoke, and browser E2E suites are tracked in [docs/TESTING.md §7–§8](docs/TESTING.md#7-curated-mutation-testing-scriptsqa-mutationmjs).

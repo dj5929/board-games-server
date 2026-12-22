@@ -4,9 +4,7 @@ Tracks **only incomplete, planned, and deferred tasks**. Completed implementatio
 
 ---
 
-## Process Rule: New Games
-
-> **Documentation First:** Before writing engine, AI, server, or UI code for any new game, add its official rules skill (`.agents/skills/<game>-engine/SKILL.md`), add its planned phases below, and register it in [AGENTS.md](./AGENTS.md) and [.agents/rules/mission-and-tech.md](./.agents/rules/mission-and-tech.md).
+> **New games:** Follow Rule 5 (Documentation First) in [.agents/rules/architecture.md](./.agents/rules/architecture.md) before writing code.
 
 ---
 

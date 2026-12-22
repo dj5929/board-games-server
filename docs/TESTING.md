@@ -2,27 +2,27 @@
 
 Guide to the test layers, commands, QA inventory, defect register, coverage snapshot, stress benchmarks, mutation harness, live-Redis verification, and browser E2E suites.
 
-For per-component V8 coverage, see [COVERAGE.md](../COVERAGE.md). For system architecture, see [ARCHITECTURE.md](./ARCHITECTURE.md).
+For suite totals and V8 coverage metrics, see [COVERAGE.md](../COVERAGE.md). For the defect register, see [FIXES.md](../FIXES.md). For system architecture, see [ARCHITECTURE.md](./ARCHITECTURE.md).
 
 ---
 
 ## 1. Test Layers
 
-| Layer | Location | Purpose | Current Snapshot |
-| --- | --- | --- | --- |
-| **Baseline unit & integration** | `packages/*/test/**`, `packages/*/__tests__/**`, `packages/web-client/src/**/__tests__/**` | Core TDD suite for engines, AI, server, and React components | **55 files / 609 tests**, all passing |
-| **QA suite** | `qa-*.test.ts` / `qa-*.test.tsx` alongside baseline tests | Adversarial invariants, prototype-key/malformed inputs, hidden-info matrices, HTTP/WS integration, stress/fault injection, RTL tests | **22 files / 275 tests**, all passing (incl. 27 resolved defect regressions) |
-| **QA tooling** | `scripts/qa-mutation.mjs`, `scripts/qa-live-redis.mjs` | Curated mutation resistance & ephemeral real-Redis verification | 24/24 mutants killed; live Redis passing |
-| **Browser E2E** | `ui-tests/*.e2e.mjs` + `ui-tests/run-e2e.mjs` | Headless Chrome/Edge via `puppeteer-core` against live server + client across all 7 games | 9 suites passing |
+| Layer | Location | Purpose |
+| --- | --- | --- |
+| **Baseline unit & integration** | `packages/*/test/**`, `packages/*/__tests__/**`, `packages/web-client/src/**/__tests__/**` | Core TDD suite for engines, AI, server, and React components |
+| **QA suite** | `qa-*.test.ts` / `qa-*.test.tsx` alongside baseline tests | Adversarial invariants, prototype-key/malformed inputs, hidden-info matrices, HTTP/WS integration, stress/fault injection, RTL tests |
+| **QA tooling** | `scripts/qa-mutation.mjs`, `scripts/qa-live-redis.mjs` | Curated mutation resistance & ephemeral real-Redis verification |
+| **Browser E2E** | `ui-tests/*.e2e.mjs` + `ui-tests/run-e2e.mjs` | Headless Chrome/Edge via `puppeteer-core` against live server + client across all 7 games |
 
-**Root Vitest total (`npm test`):** **77 files / 884 tests** — **884 passed**, **0 failed**, **0 skipped**. `vitest.config.mts` runs all `packages/*` projects, including `web-client`.
+`vitest.config.mts` runs all `packages/*` projects, including `web-client`. See [COVERAGE.md](../COVERAGE.md) for the current pass/file/test snapshot.
 
 ---
 
 ## 2. Commands
 
 ```bash
-# Full workspace suite (77 files / 884 tests)
+# Full workspace suite (see COVERAGE.md for current counts)
 npm test
 
 # Single file or coverage
@@ -62,7 +62,7 @@ node ui-tests/ticket-to-ride.e2e.mjs
 node ui-tests/splendor.e2e.mjs
 ```
 
-Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpine` (or `redis-server --port 6379 --save "" --appendonly no`) with `REDIS_URL=redis://127.0.0.1:6379`. See `.agents/skills/boardgame-web-client/SKILL.md` for E2E authoring conventions.
+For optional local Redis setup, see [.agents/skills/start-servers/SKILL.md](../.agents/skills/start-servers/SKILL.md). For E2E authoring conventions, see [.agents/skills/boardgame-web-client/SKILL.md](../.agents/skills/boardgame-web-client/SKILL.md#4-e2e-authoring-conventions-ui-tests).
 
 ---
 
@@ -103,38 +103,13 @@ Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpin
 
 ## 4. Defect Policy & Register
 
-Confirmed bugs are captured as failing tests in `qa-known-defects.test.ts` (never `.skip`, `.todo`, `test.fails`, or weakened assertions) and converted to permanent passing regression tests upon fix.
-
-### Resolved Defects (11/11 Fixed — 27 Regression Tests Passing)
-
-| ID | Severity | Area | Summary | Regression Tests |
-| --- | --- | --- | --- | ---: |
-| **BUG-001** | Medium | `engine-core` + server | `isGameType()` and `ENGINES` use `hasOwnProperty`; `POST /rooms` returns `400` on prototype keys. | 5 engine-core + 3 server |
-| **BUG-002** | Medium | Monopoly engine | `isValidAction()` enforces `PROPERTY` + `colorGroup` + `housePrice` on `BUY_HOUSE`/`SELL_HOUSE`. | 2 |
-| **BUG-003** | Low | Night of the Ninja engine | `isValidAction()` has `default: return false;` for unknown action types. | 3 |
-| **BUG-004** | Medium | Catan engine | `getOwn()` board/graph lookup returns failed `Result` on prototype-key vertex/edge IDs. | 6 |
-| **BUG-005** | Low | Night of the Ninja engine | `resolveCardActionValid` validates non-null object `payload` before reading `subType`. | 1 |
-| **BUG-006** | High | Server WebSocket | `removeConnection`/`removeSpectatorConnection` check connection identity so stale closes never evict replacements. | 1 |
-| **BUG-007** | Low | Server HTTP | `GET /rooms?gameType=<invalid>` returns `400 Unknown game type`. | 1 |
-| **BUG-008** | Medium | Server HTTP | HTTP routes sit inside an encapsulated `fastify.register(...)` plugin after `@fastify/rate-limit` (100 req/min). | 1 |
-| **BUG-009** | Medium | AI | `CatanBot` proposes `BUILD_ROAD`, dev-card plays, and port-aware bank trades to finish all-bot games. | 2 |
-| **BUG-010** | Medium | Server broadcast | `Room.safeSend()` isolates per-socket write failures so healthy connections still receive frames. | 1 |
-| **BUG-011** | Medium | Catan board generator | `generateBoard()` filters coastal edges via `isLandHex` (`filter(isLandHex).length === 1`) so all 9 maritime ports (`4x 3:1`, `5x 2:1`) are placed. | 1 |
+See [.agents/rules/testing.md](../.agents/rules/testing.md) for the known-defect policy and [FIXES.md](../FIXES.md#qa-defect-register-bug-001bug-011-all-fixed) for the complete `BUG-001`–`BUG-011` register (severity, fix summaries, and regression test counts).
 
 ---
 
 ## 5. Coverage Methodology
 
-Collected via `npm run test:cov` (`@vitest/coverage-v8`, `all: false` import graph). Snapshot (2026-12-22, 77 files / 884 tests):
-
-| Metric | Coverage |
-| --- | ---: |
-| Statements | **85.73%** |
-| Branches | **75.72%** |
-| Functions | **81.92%** |
-| Lines | **88.03%** |
-
-See [COVERAGE.md](../COVERAGE.md) for the per-component breakdown and known exceptions (`RedisStore` live branches covered via `qa-live-redis.mjs` + Redis E2E; large room shells covered via `ui-tests/`).
+Collected via `npm run test:cov` (`@vitest/coverage-v8`, `all: false` import graph). See [COVERAGE.md](../COVERAGE.md) for the current snapshot, per-component breakdown, and known exceptions.
 
 ---
 
@@ -186,6 +161,4 @@ Drives headless Chrome (`C:/Program Files/Google/Chrome/Application/chrome.exe` 
 
 ## 9. Maintenance Checklist
 
-1. Place baseline tests in package test directories and adversarial QA suites in adjacent `qa-*.test.ts`/`qa-*.test.tsx` files.
-2. When fixing or discovering a bug, add/keep a regression test in `qa-known-defects.test.ts` and update the register above.
-3. After changes, run `npm run typecheck`, `npm run lint`, `npm run lint --workspace web-client`, `npm test`, and `npm run test:cov` (plus `node scripts/qa-mutation.mjs` if touching guarded rules), then sync counts in `README.md`, `AGENTS.md`, `COVERAGE.md`, and this guide.
+Follow the rules and Pre-Completion Verification Checklist in [.agents/rules/testing.md](../.agents/rules/testing.md).
