@@ -13,7 +13,7 @@ Tracks **only incomplete, planned, and deferred tasks**. Completed implementatio
 ## Incomplete / Deferred Backlog
 
 ### Web Client (`packages/web-client`)
-- **Shared Room Shell (`useGameRoom` + `<RoomShell>`):** Incrementally extract duplicated WebSocket connection, `RoomChat`, `EventLog`, `useToasts`, `TurnTimer`, and header scaffolding across `GameRoom.tsx`, `CatanRoom.tsx`, `ScotlandYardRoom.tsx`, and `NightOfTheNinjaRoom.tsx` without altering per-game layouts, hot-seat handoff, or `ui-tests/` selectors.
+- **Shared Room Shell (`useGameRoom` + `<RoomShell>`):** Incrementally extract duplicated WebSocket connection, `RoomChat`, `EventLog`, `useToasts`, `TurnTimer`, and header scaffolding across `GameRoom.tsx`, `CatanRoom.tsx`, `ScotlandYardRoom.tsx`, `NightOfTheNinjaRoom.tsx`, `CluedoRoom.tsx`, `TicketToRideRoom.tsx`, and `SplendorRoom.tsx` without altering per-game layouts, hot-seat handoff, or `ui-tests/` selectors.
 - **Transient WebSocket Auto-Reconnect:** Add bounded exponential-backoff reconnect for unexpected `1006` socket drops with a non-destructive `"Reconnecting..."` banner, guarding against `1008` auth failures and duplicate-tab close loops (requires updating existing `*Room.test.tsx` `onclose` expectations).
 - **Interactive Clickable Nodes in `ScotlandYardBoard`:** Allow players to click reachable stations directly on the SVG map instead of typing node numbers, including UX to disambiguate multi-transport edges (e.g., `taxi` vs. `bus` vs. `secret`) and 2-step `DOUBLE_MOVE` routing.
 

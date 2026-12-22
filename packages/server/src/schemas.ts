@@ -213,6 +213,44 @@ export const ticketToRideActionSchema = z.discriminatedUnion('type', [
   z.object({ ...baseAction, type: z.literal('RESTART_GAME') }),
 ]);
 
+const splendorGemColorSchema = z.enum(['DIAMOND', 'SAPPHIRE', 'EMERALD', 'RUBY', 'ONYX']);
+const splendorTokenTypeSchema = z.enum(['DIAMOND', 'SAPPHIRE', 'EMERALD', 'RUBY', 'ONYX', 'GOLD']);
+const splendorTierSchema = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+const splendorSlotSchema = nonnegativeInt.max(3);
+
+export const splendorActionSchema = z.discriminatedUnion('type', [
+  z.object({
+    ...baseAction,
+    type: z.literal('TAKE_TOKENS'),
+    tokens: z.partialRecord(splendorGemColorSchema, nonnegativeInt.max(2)),
+  }),
+  z.object({
+    ...baseAction,
+    type: z.literal('RESERVE_CARD'),
+    target: z.discriminatedUnion('source', [
+      z.object({ source: z.literal('MARKET'), tier: splendorTierSchema, slotIndex: splendorSlotSchema }),
+      z.object({ source: z.literal('DECK'), tier: splendorTierSchema }),
+    ]),
+  }),
+  z.object({
+    ...baseAction,
+    type: z.literal('BUY_CARD'),
+    target: z.discriminatedUnion('source', [
+      z.object({ source: z.literal('MARKET'), tier: splendorTierSchema, slotIndex: splendorSlotSchema }),
+      z.object({ source: z.literal('RESERVED'), cardId: idSchema }),
+    ]),
+  }),
+  z.object({
+    ...baseAction,
+    type: z.literal('DISCARD_TOKENS'),
+    tokens: z.partialRecord(splendorTokenTypeSchema, nonnegativeInt.max(15)),
+  }),
+  z.object({ ...baseAction, type: z.literal('SELECT_NOBLE'), nobleId: idSchema }),
+  z.object({ ...baseAction, type: z.literal('PASS_TURN') }),
+  z.object({ ...baseAction, type: z.literal('FORCE_TIMEOUT_STEP') }),
+  z.object({ ...baseAction, type: z.literal('RESTART_GAME') }),
+]);
+
 export const actionSchemaByGame: Record<GameType, z.ZodType> = {
   'monopoly': monopolyActionSchema,
   'catan': catanActionSchema,
@@ -220,4 +258,5 @@ export const actionSchemaByGame: Record<GameType, z.ZodType> = {
   'night-of-the-ninja': nightOfTheNinjaActionSchema,
   'cluedo': cluedoActionSchema,
   'ticket-to-ride': ticketToRideActionSchema,
+  'splendor': splendorActionSchema,
 };

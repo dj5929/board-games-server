@@ -13,6 +13,7 @@ A real-time multiplayer board game platform built as a **TypeScript npm-workspac
 - **Night of the Ninja (4–11):** secret Lotus/Crane/Ronin Houses, 2-pass Ninja drafting, 5-step Night resolution (`Spy -> Mystic -> Trickster -> Blind Assassin -> Shinobi`), `Mirror Monk` / `Martyr` reactions, `Mastermind` reveal override, and 10-Honor victory.
 - **Cluedo (2–6):** Hasbro 2011 mansion grid (9 rooms + Clue Center), Secret Passages (`Kitchen ⇄ Garage`, `Bedroom ⇄ Living Room`), Joining Doors (`Kitchen ⇄ Dining Room`, `Bedroom ⇄ Bathroom`), Red Bonus (`?`) cards, 2-player facedown side-card peek variant, and `getStateForPlayer` hidden projections.
 - **Ticket to Ride (2–5):** Official 2015 USA North America map (36 cities, 100 routes, 30 Destination Tickets, 110 Train Car cards), 3-Locomotive face-up wipe rule, 2–3p vs. 4–5p double-route enforcement, final round at `<= 2` trains, Longest Continuous Path (`+10`) scoring, and `getStateForPlayer` hidden projections.
+- **Splendor (2–4):** 90 symmetric Development Cards (Tiers 1–3), 10 Noble tiles (`+3` VP), 5 gem colors scaled `4/5/7` for `2/3/4` players + 5 wild Gold tokens, 10-token hand limit, 15+ VP final-round completion, and `getStateForPlayer` hidden projections.
 
 ---
 
@@ -20,7 +21,7 @@ A real-time multiplayer board game platform built as a **TypeScript npm-workspac
 
 - **Pure, deterministic engines:** immutable state reducers (`reduce(state, action, rng)`) with zero side effects, injected `IRandomProvider`, and per-player `getStateForPlayer` hidden-info projections.
 - **Online & local hot-seat play:** authenticated WS rooms (`POST /rooms`, `/join`), strict seat-token binding online, single-owner hot-seat dispatch (plus `HOTSEAT_VIEWER` handoff curtain for Night of the Ninja), and `sessionStorage` reload persistence.
-- **Server-side AI (`@packages/ai`):** `MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`, `CluedoBot`, and `TicketToRideBot` driven by `BotController` (1s sweep + 250ms event-driven wakeups); bots occupy tail seats while seat 1 stays human.
+- **Server-side AI (`@packages/ai`):** `MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`, `CluedoBot`, `TicketToRideBot`, and `SplendorBot` driven by `BotController` (1s sweep + 250ms event-driven wakeups); bots occupy tail seats while seat 1 stays human.
 - **Public browser, invites & chat:** `GET /rooms?gameType=` live directory, opt-in `isPublic`, 6-char invite codes + `?join=`/`?watch=` deep links, read-only spectators (`POST /rooms/:id/spectate`), and in-room chat with quick-emoji chips and 50-message history replay.
 - **AFK timers, rematches & resilience:** configurable `TURN_TIME_LIMIT_MS` auto-forfeit, in-place `RESTART_GAME` rematches, Redis snapshotting + background rehydration, cross-instance Pub/Sub, HTTP/WS rate limits, lazy-loaded room chunks, and Web Audio SFX.
 
@@ -40,7 +41,7 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 
 | Command | Purpose |
 | --- | --- |
-| `npm test` | Run full Vitest suite (73 files / 851 tests: 52/583 baseline + 21/268 QA) |
+| `npm test` | Run full Vitest suite (77 files / 883 tests: 55/609 baseline + 22/274 QA) |
 | `npm run test:cov` | Run tests with V8 coverage report |
 | `npm run typecheck` | Type-check root, engines, `@packages/ai`, and `@packages/server` |
 | `npm run lint` | Lint engines, `@packages/ai`, and `@packages/server` via `oxlint` |
@@ -63,7 +64,10 @@ BoardGameServer/
 │   ├── catan-engine/                 # Catan pure engine (3–4)
 │   ├── scotland-yard-engine/         # Scotland Yard pure engine & 199-node graph (3–6)
 │   ├── night-of-the-ninja-engine/    # Night of the Ninja pure engine & 33-card deck (4–11)
-│   ├── ai/                           # Bot strategies (Monopoly, Catan, Scotland Yard, Night of the Ninja)
+│   ├── cluedo-engine/                # Cluedo pure engine & 24×24 mansion grid (2–6)
+│   ├── ticket-to-ride-engine/        # Ticket to Ride pure engine & USA 2015 map (2–5)
+│   ├── splendor-engine/              # Splendor pure engine, 90 cards & 10 nobles (2–4)
+│   ├── ai/                           # Bot strategies (Monopoly, Catan, Scotland Yard, Night of the Ninja, Cluedo, Ticket to Ride, Splendor)
 │   ├── server/                       # Fastify + WS server, Room/RoomManager, gameAdapters, Redis, BotController
 │   └── web-client/                   # React 19 + Vite 8 + Tailwind 4 frontend
 ├── ui-tests/                         # Puppeteer Chrome E2E scripts

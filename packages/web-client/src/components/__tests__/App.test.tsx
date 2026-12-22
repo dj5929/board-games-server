@@ -3,9 +3,9 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import App from '../../App';
 
 const testHooks = vi.hoisted(() => {
-  let gameType = 'monopoly' as 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja' | 'cluedo' | 'ticket-to-ride';
+  let gameType = 'monopoly' as 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja' | 'cluedo' | 'ticket-to-ride' | 'splendor';
   return {
-    setGameType: (g: 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja' | 'cluedo' | 'ticket-to-ride') => { gameType = g; },
+    setGameType: (g: 'monopoly' | 'catan' | 'scotland-yard' | 'night-of-the-ninja' | 'cluedo' | 'ticket-to-ride' | 'splendor') => { gameType = g; },
     getGameType: () => gameType,
   };
 });
@@ -51,6 +51,10 @@ vi.mock('../CluedoRoom', () => ({
 
 vi.mock('../TicketToRideRoom', () => ({
   TicketToRideRoom: () => <div>GAME-TTR</div>,
+}));
+
+vi.mock('../SplendorRoom', () => ({
+  SplendorRoom: () => <div>GAME-SPLENDOR</div>,
 }));
 
 describe('App', () => {
@@ -110,6 +114,13 @@ describe('App', () => {
     render(<App />);
     fireEvent.click(await screen.findByText('JOIN'));
     expect(await screen.findByText('GAME-TTR')).toBeInTheDocument();
+  });
+
+  it('routes a splendor join into SplendorRoom', async () => {
+    testHooks.setGameType('splendor');
+    render(<App />);
+    fireEvent.click(await screen.findByText('JOIN'));
+    expect(await screen.findByText('GAME-SPLENDOR')).toBeInTheDocument();
   });
 
   it('routes a spectator watch into the game room with no local seats', async () => {

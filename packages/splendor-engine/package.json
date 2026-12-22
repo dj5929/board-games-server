@@ -1,0 +1,11 @@
+{
+  "name": "@packages/splendor-engine",
+  "version": "1.0.0",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@packages/engine-core": "*"
+  }
+}

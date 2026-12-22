@@ -10,19 +10,19 @@ For per-component V8 coverage, see [COVERAGE.md](../COVERAGE.md). For system arc
 
 | Layer | Location | Purpose | Current Snapshot |
 | --- | --- | --- | --- |
-| **Baseline unit & integration** | `packages/*/test/**`, `packages/*/__tests__/**`, `packages/web-client/src/**/__tests__/**` | Core TDD suite for engines, AI, server, and React components | **52 files / 583 tests**, all passing |
-| **QA suite** | `qa-*.test.ts` / `qa-*.test.tsx` alongside baseline tests | Adversarial invariants, prototype-key/malformed inputs, hidden-info matrices, HTTP/WS integration, stress/fault injection, RTL tests | **21 files / 268 tests**, all passing (incl. 26 resolved defect regressions) |
+| **Baseline unit & integration** | `packages/*/test/**`, `packages/*/__tests__/**`, `packages/web-client/src/**/__tests__/**` | Core TDD suite for engines, AI, server, and React components | **55 files / 609 tests**, all passing |
+| **QA suite** | `qa-*.test.ts` / `qa-*.test.tsx` alongside baseline tests | Adversarial invariants, prototype-key/malformed inputs, hidden-info matrices, HTTP/WS integration, stress/fault injection, RTL tests | **22 files / 274 tests**, all passing (incl. 26 resolved defect regressions) |
 | **QA tooling** | `scripts/qa-mutation.mjs`, `scripts/qa-live-redis.mjs` | Curated mutation resistance & ephemeral real-Redis verification | 24/24 mutants killed; live Redis passing |
 | **Browser E2E** | `ui-tests/*.e2e.mjs` | Headless Chrome via `puppeteer-core` against live server + client | 3 suites passing |
 
-**Root Vitest total (`npm test`):** **73 files / 851 tests** — **851 passed**, **0 failed**, **0 skipped**. `vitest.config.mts` runs all `packages/*` projects, including `web-client`.
+**Root Vitest total (`npm test`):** **77 files / 883 tests** — **883 passed**, **0 failed**, **0 skipped**. `vitest.config.mts` runs all `packages/*` projects, including `web-client`.
 
 ---
 
 ## 2. Commands
 
 ```bash
-# Full workspace suite (73 files / 851 tests)
+# Full workspace suite (77 files / 883 tests)
 npm test
 
 # Single file or coverage
@@ -72,17 +72,19 @@ Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpin
 | `packages/night-of-the-ninja-engine/__tests__/qa-invariants.test.ts` | 29 | Bounds, immutability, malformed/restart actions, full-game walks, hidden hand/House/token/intel matrix |
 | `packages/night-of-the-ninja-engine/__tests__/qa-known-defects.test.ts` | 4 | `BUG-003` strict boolean unknown action; `BUG-005` missing payload rejected |
 | `packages/cluedo-engine/__tests__/qa-invariants.test.ts` | 2 | Immutability, deep-freeze walks, event safety, hidden Case File/hand/side-card projection |
-| `packages/ai/test/qa-ai.test.ts` | 22 | Bot determinism, legality across all 4 games, hidden-info discipline, `BotController` full games, lifecycle |
+| `packages/ticket-to-ride-engine/__tests__/qa-invariants.test.ts` | 2 | Hidden decks/hands/tickets projection, 110-card/30-ticket/45-train conservation, deep-freeze walks |
+| `packages/splendor-engine/__tests__/qa-invariants.test.ts` | 3 | Hidden deck/blind-reserve projection, 90-card/token/noble conservation, prototype-key rejection |
+| `packages/ai/test/qa-ai.test.ts` | 22 | Bot determinism, legality across Monopoly/Catan/SY/NotN, hidden-info discipline, `BotController` full games, lifecycle |
 | `packages/ai/test/qa-known-defects.test.ts` | 2 | `BUG-009` `CatanBot` `BUILD_ROAD`, dev card plays, and full-game completion |
-| `packages/server/test/qa-schemas.test.ts` | 12 | Shared `idSchema`, per-game Zod schemas, malformed/prototype-key rejection |
+| `packages/server/test/qa-schemas.test.ts` | 16 | Shared `idSchema`, per-game Zod schemas (all 7 games), malformed/prototype-key rejection |
 | `packages/server/test/qa-redis.test.ts` | 13 | `redisReplacer`/`redisReviver` `Infinity`/`NaN`, in-memory fallback, save coalescing, rehydration |
 | `packages/server/test/qa-pubsub.test.ts` | 6 | Pub/Sub publish/subscribe/unsubscribe, tagged JSON, malformed payload isolation |
 | `packages/server/test/qa-rooms.test.ts` | 26 | Room lifecycle, tokens, bot seats, hot-seat/spectators, chat history, echo dedupe, disconnect cleanup |
-| `packages/server/test/qa-http-ws.test.ts` | 19 | HTTP validation/join/spectate/directory, WS auth/projections/anti-spoofing, chat history, token-bucket throttling |
+| `packages/server/test/qa-http-ws.test.ts` | 20 | HTTP validation/join/spectate/directory, WS auth/projections/anti-spoofing, chat history, token-bucket throttling |
 | `packages/server/test/qa-stress.test.ts` | 9 | Scale (10/100/1000 rooms), dispatch/chat endurance, cleanup sweep, `MAX_ROOMS`, fault injection |
 | `packages/server/test/qa-known-defects.test.ts` | 7 | `BUG-006` stale close, `BUG-007` invalid filter 400, `BUG-001` proto `gameType` 400, `BUG-008` rate limit 429, `BUG-010` `safeSend` |
 | `packages/web-client/src/components/__tests__/qa-components.test.tsx` | 18 | RTL tests: `CatanDevCardManager`, `CatanDiscardModal`, `CatanRobberVictimModal`, `CatanTradeManager`, `RulebookModal` |
-| **Total** | **264** | **264 passing / 0 failing** |
+| **Total** | **274** | **274 passing / 0 failing** |
 
 ### Core Techniques
 - **Deterministic RNG & Immutability:** Seeded `mulberry32`/`DeterministicRNG` providers; states deep-frozen and `structuredClone`d prior to reduction.
@@ -114,14 +116,14 @@ Confirmed bugs are captured as failing tests in `qa-known-defects.test.ts` (neve
 
 ## 5. Coverage Methodology
 
-Collected via `npm run test:cov` (`@vitest/coverage-v8`, `all: false` import graph). Snapshot (2026-12-21, 65 files / 797 tests):
+Collected via `npm run test:cov` (`@vitest/coverage-v8`, `all: false` import graph). Snapshot (2026-12-22, 77 files / 883 tests):
 
 | Metric | Coverage |
 | --- | ---: |
-| Statements | **88.02%** |
-| Branches | **79.48%** |
-| Functions | **85.78%** |
-| Lines | **90.58%** |
+| Statements | **85.55%** |
+| Branches | **75.61%** |
+| Functions | **81.78%** |
+| Lines | **87.87%** |
 
 See [COVERAGE.md](../COVERAGE.md) for the per-component breakdown and known exceptions (`RedisStore` live branches covered via `qa-live-redis.mjs` + Redis E2E; large room shells covered via `ui-tests/`).
 

@@ -6,17 +6,19 @@ import {
   nightOfTheNinjaActionSchema,
   cluedoActionSchema,
   ticketToRideActionSchema,
+  splendorActionSchema,
   actionSchemaByGame,
 } from '../src/schemas';
 
 describe('QA: action schema registry', () => {
-  it('maps the six supported game types', () => {
+  it('maps the seven supported game types', () => {
     expect(Object.keys(actionSchemaByGame).sort()).toEqual([
       'catan',
       'cluedo',
       'monopoly',
       'night-of-the-ninja',
       'scotland-yard',
+      'splendor',
       'ticket-to-ride',
     ]);
     expect(actionSchemaByGame.monopoly).toBe(monopolyActionSchema);
@@ -25,6 +27,7 @@ describe('QA: action schema registry', () => {
     expect(actionSchemaByGame['night-of-the-ninja']).toBe(nightOfTheNinjaActionSchema);
     expect(actionSchemaByGame.cluedo).toBe(cluedoActionSchema);
     expect(actionSchemaByGame['ticket-to-ride']).toBe(ticketToRideActionSchema);
+    expect(actionSchemaByGame.splendor).toBe(splendorActionSchema);
   });
 });
 
@@ -338,6 +341,41 @@ describe('QA: Ticket to Ride schema', () => {
     ];
     for (const action of invalid) {
       expect(ticketToRideActionSchema.safeParse(action).success).toBe(false);
+    }
+  });
+});
+
+describe('QA: Splendor schema', () => {
+  it('accepts every supported splendor action shape', () => {
+    const actions = [
+      { type: 'TAKE_TOKENS', tokens: { DIAMOND: 1, SAPPHIRE: 1, EMERALD: 1 } },
+      { type: 'TAKE_TOKENS', tokens: { RUBY: 2 } },
+      { type: 'RESERVE_CARD', target: { source: 'MARKET', tier: 1, slotIndex: 2 } },
+      { type: 'RESERVE_CARD', target: { source: 'DECK', tier: 3 } },
+      { type: 'BUY_CARD', target: { source: 'MARKET', tier: 2, slotIndex: 0 } },
+      { type: 'BUY_CARD', target: { source: 'RESERVED', cardId: 't1_diamond_1' } },
+      { type: 'DISCARD_TOKENS', tokens: { DIAMOND: 1, GOLD: 1 } },
+      { type: 'SELECT_NOBLE', nobleId: 'noble_1' },
+      { type: 'PASS_TURN' },
+      { type: 'FORCE_TIMEOUT_STEP' },
+      { type: 'RESTART_GAME' },
+    ];
+    for (const action of actions) {
+      expect(splendorActionSchema.safeParse({ playerId: 'p1', ...action }).success).toBe(true);
+    }
+  });
+
+  it('rejects GOLD in TAKE_TOKENS, out-of-range tiers/slots, and invalid counts', () => {
+    const invalid = [
+      { type: 'TAKE_TOKENS', playerId: 'p1', tokens: { GOLD: 1 } },
+      { type: 'TAKE_TOKENS', playerId: 'p1', tokens: { DIAMOND: 3 } },
+      { type: 'RESERVE_CARD', playerId: 'p1', target: { source: 'MARKET', tier: 4, slotIndex: 0 } },
+      { type: 'RESERVE_CARD', playerId: 'p1', target: { source: 'MARKET', tier: 1, slotIndex: 4 } },
+      { type: 'BUY_CARD', playerId: 'p1', target: { source: 'RESERVED', cardId: '  ' } },
+      { type: 'SELECT_NOBLE', playerId: 'p1', nobleId: '' },
+    ];
+    for (const action of invalid) {
+      expect(splendorActionSchema.safeParse(action).success).toBe(false);
     }
   });
 });

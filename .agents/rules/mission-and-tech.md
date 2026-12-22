@@ -19,7 +19,8 @@ A high-performance, browser-based multiplayer board game platform.
 │   ├── night-of-the-ninja-engine/# Night of the Ninja state machine and cards (4–11)
 │   ├── cluedo-engine/            # Cluedo state machine and 24×24 mansion grid (2–6)
 │   ├── ticket-to-ride-engine/    # Ticket to Ride USA map, tickets & routes (2–5)
-│   ├── ai/                       # Bot strategies (Monopoly, Catan, Scotland Yard, Night of the Ninja, Cluedo, Ticket to Ride)
+│   ├── splendor-engine/          # Splendor state machine, 90 cards & 10 nobles (2–4)
+│   ├── ai/                       # Bot strategies (Monopoly, Catan, Scotland Yard, Night of the Ninja, Cluedo, Ticket to Ride, Splendor)
 │   ├── server/                   # Fastify + WS server, rooms, gameAdapters, persistence, BotController
 │   └── web-client/               # React UI, Lobby, and Game Rooms
 ├── scripts/                      # QA tooling (qa-mutation.mjs, qa-live-redis.mjs)

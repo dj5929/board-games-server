@@ -7,6 +7,7 @@ import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
 import { CluedoEngine } from '@packages/cluedo-engine';
 import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
+import { SplendorEngine } from '@packages/splendor-engine';
 describe('Room', () => {
   it('should initialize state correctly', () => {
     const rng = { next: () => 0.5 };
@@ -909,6 +910,44 @@ describe('Room', () => {
         vi.setSystemTime(room.turnStartedAt + 11000);
         (room as any).checkTurnTimeout();
         expect((room.getState() as any).activePlayerId).toBe('p2');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('projects per-player hidden info and forces timeout steps for splendor', () => {
+      const rng = { next: () => 0.3 };
+      const room = new Room('splendor-room', 'splendor', SplendorEngine as any, rng, ['p1', 'p2'], undefined, {
+        turnTimeLimitMs: 10000
+      });
+
+      const p1Send = vi.fn();
+      const p2Send = vi.fn();
+      const specSend = vi.fn();
+      room.addConnection('p1', { send: p1Send });
+      room.addConnection('p2', { send: p2Send });
+      room.addSpectatorConnection('spec-1', { send: specSend });
+
+      room.dispatch({
+        type: 'RESERVE_CARD',
+        playerId: 'p1',
+        target: { source: 'DECK', tier: 2 }
+      } as any);
+
+      const p1Latest = JSON.parse(p1Send.mock.calls.filter(c => JSON.parse(c[0]!).type === 'STATE_UPDATE').at(-1)![0]!).state;
+      const p2Latest = JSON.parse(p2Send.mock.calls.filter(c => JSON.parse(c[0]!).type === 'STATE_UPDATE').at(-1)![0]!).state;
+      const specLatest = JSON.parse(specSend.mock.calls.filter(c => JSON.parse(c[0]!).type === 'STATE_UPDATE').at(-1)![0]!).state;
+
+      expect(p1Latest.decks).toEqual({ 1: [], 2: [], 3: [] });
+      expect(p1Latest.players[0].reserved[0].card).not.toBeNull();
+      expect(p2Latest.players[0].reserved[0].card).toBeNull();
+      expect(specLatest.players[0].reserved[0].card).toBeNull();
+
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(room.turnStartedAt + 11000);
+        (room as any).checkTurnTimeout();
+        expect((room.getState() as any).activePlayerId).toBe('p1');
       } finally {
         vi.useRealTimers();
       }

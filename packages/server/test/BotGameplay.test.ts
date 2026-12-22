@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { RoomManager } from '../src/RoomManager';
 import { Room } from '../src/Room';
 import { BotController } from '../src/BotController';
-import { CatanBot, CluedoBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot, TicketToRideBot } from '@packages/ai';
+import { CatanBot, CluedoBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot, SplendorBot, TicketToRideBot } from '@packages/ai';
 import { CatanEngine } from '@packages/catan-engine';
 import { CluedoEngine } from '@packages/cluedo-engine';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
+import { SplendorEngine } from '@packages/splendor-engine';
 import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
 
 // Dice (1,3) = 4 on every roll — deterministic, no doubles, clean turn flow.
@@ -255,6 +256,29 @@ describe('Bot gameplay', () => {
 
     let ticks = 0;
     while ((room.getState() as any).status === 'IN_PROGRESS' && ticks < 800) {
+      controller.tick();
+      ticks++;
+    }
+
+    const finalState = room.getState() as any;
+    expect(finalState.status).toBe('FINISHED');
+    expect(finalState.winners.length).toBeGreaterThanOrEqual(1);
+
+    manager.stopCleanup();
+  });
+
+  it('a bot-vs-bot Splendor game finishes with a winner via BotController', () => {
+    const manager = new RoomManager();
+    const room = new Room('splendor-bots', 'splendor', SplendorEngine as any, makeRng(), ['p1', 'p2', 'p3'], undefined, {
+      botSeats: ['p1', 'p2', 'p3']
+    });
+    manager.createRoom(room);
+
+    const controller = new BotController(manager);
+    controller.registerStrategy('splendor', new SplendorBot() as any);
+
+    let ticks = 0;
+    while ((room.getState() as any).status === 'IN_PROGRESS' && ticks < 400) {
       controller.tick();
       ticks++;
     }

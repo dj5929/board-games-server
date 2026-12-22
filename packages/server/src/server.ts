@@ -5,13 +5,14 @@ import rateLimit from '@fastify/rate-limit';
 import { roomManager } from './RoomManager';
 import { Room, createChatMessage, generateRoomCode } from './Room';
 import { BotController } from './BotController';
-import { CatanBot, CluedoBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot, TicketToRideBot } from '@packages/ai';
+import { CatanBot, CluedoBot, MonopolyBot, NightOfTheNinjaBot, ScotlandYardBot, SplendorBot, TicketToRideBot } from '@packages/ai';
 import { MonopolyEngine } from '@packages/monopoly-engine';
 import { CatanEngine } from '@packages/catan-engine';
 import { ScotlandYardEngine } from '@packages/scotland-yard-engine';
 import { NightOfTheNinjaEngine } from '@packages/night-of-the-ninja-engine';
 import { CluedoEngine } from '@packages/cluedo-engine';
 import { TicketToRideEngine } from '@packages/ticket-to-ride-engine';
+import { SplendorEngine } from '@packages/splendor-engine';
 import type { IGameEngine, IGameState, IPlayerAction, IGameEvent } from '@packages/engine-core';
 import { GAME_CONFIGS, isGameType } from '@packages/engine-core';
 import { actionSchemaByGame } from './schemas';
@@ -27,7 +28,8 @@ export const ENGINES: Record<string, IGameEngine<IGameState, IPlayerAction, IGam
   'scotland-yard': ScotlandYardEngine,
   'night-of-the-ninja': NightOfTheNinjaEngine,
   'cluedo': CluedoEngine,
-  'ticket-to-ride': TicketToRideEngine
+  'ticket-to-ride': TicketToRideEngine,
+  'splendor': SplendorEngine
 };
 
 /** Global bot controller; drives AI seats in any live room. */
@@ -39,6 +41,7 @@ botController.registerStrategy('catan', new CatanBot());
 botController.registerStrategy('night-of-the-ninja', new NightOfTheNinjaBot());
 botController.registerStrategy('cluedo', new CluedoBot());
 botController.registerStrategy('ticket-to-ride', new TicketToRideBot());
+botController.registerStrategy('splendor', new SplendorBot());
 
 const DEFAULT_CORS_ORIGINS = ['http://localhost:5173', 'http://localhost:8080'];
 const HOST = process.env.HOST ?? '0.0.0.0';

@@ -5,3 +5,4 @@ export * from './CatanBot';
 export * from './NightOfTheNinjaBot';
 export * from './CluedoBot';
 export * from './TicketToRideBot';
+export * from './SplendorBot';

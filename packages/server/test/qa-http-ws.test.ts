@@ -93,6 +93,7 @@ describe('QA: POST /rooms validation and defaults', () => {
       ['night-of-the-ninja', 4],
       ['cluedo', 2],
       ['ticket-to-ride', 2],
+      ['splendor', 2],
     ];
     for (const [gameType, minPlayers] of cases) {
       const body = await createRoom({ gameType });

@@ -1,7 +1,7 @@
 
 
 interface Props {
-  game: 'CATAN' | 'MONOPOLY' | 'NIGHT_OF_THE_NINJA' | 'CLUEDO' | 'TICKET_TO_RIDE';
+  game: 'CATAN' | 'MONOPOLY' | 'NIGHT_OF_THE_NINJA' | 'CLUEDO' | 'TICKET_TO_RIDE' | 'SPLENDOR';
   onClose: () => void;
 }
 
@@ -15,7 +15,9 @@ export function RulebookModal({ game, onClose }: Props) {
           ? 'Cluedo Rules (Hasbro 2011)'
           : game === 'TICKET_TO_RIDE'
             ? 'Ticket to Ride Rules (USA 2015)'
-            : 'Monopoly Rules';
+            : game === 'SPLENDOR'
+              ? 'Splendor Rules'
+              : 'Monopoly Rules';
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -28,7 +30,27 @@ export function RulebookModal({ game, onClose }: Props) {
         </div>
         
         <div className="text-gray-300 space-y-4">
-          {game === 'TICKET_TO_RIDE' ? (
+          {game === 'SPLENDOR' ? (
+            <>
+              <h3 className="text-xl font-bold text-indigo-400">Objective</h3>
+              <p>Build a gem-trading engine by acquiring Development Cards and attracting Nobles. Be the first player to reach <strong>15 Prestige Points</strong> (with the final round completed evenly).</p>
+
+              <h3 className="text-xl font-bold text-indigo-400 mt-4">On Your Turn (Choose 1)</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Take 3 Different Gems:</strong> Take 1 token each of 3 distinct gem colors (never Gold).</li>
+                <li><strong>Take 2 Same Gems:</strong> Take 2 tokens of 1 color, only if at least <strong>4 tokens</strong> of that color are in the bank.</li>
+                <li><strong>Reserve a Card:</strong> Hold up to 3 reserved cards and gain <strong>1 Gold (Wild)</strong> token if available.</li>
+                <li><strong>Buy a Card:</strong> Spend gems + Gold using your permanent card discounts.</li>
+              </ul>
+
+              <h3 className="text-xl font-bold text-indigo-400 mt-4">10-Token Limit &amp; Nobles</h3>
+              <ul className="list-disc pl-5 space-y-2">
+                <li><strong>Hand Limit:</strong> You may never end a turn holding more than <strong>10 tokens</strong>; discard any excess immediately.</li>
+                <li><strong>Nobles (+3 VP):</strong> Automatically visit at end of turn once your card bonuses meet their cost (max 1 Noble per turn).</li>
+                <li><strong>Tie-Breaker:</strong> Fewest purchased Development Cards wins.</li>
+              </ul>
+            </>
+          ) : game === 'TICKET_TO_RIDE' ? (
             <>
               <h3 className="text-xl font-bold text-emerald-400">Objective</h3>
               <p>Score the most points by claiming railway routes across North America, completing secret <strong>Destination Tickets</strong>, and building the <strong>Longest Continuous Path (+10 pts)</strong>.</p>

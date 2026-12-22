@@ -9,6 +9,7 @@ const ScotlandYardRoom = lazy(() => import('./components/ScotlandYardRoom').then
 const NightOfTheNinjaRoom = lazy(() => import('./components/NightOfTheNinjaRoom').then(m => ({ default: m.NightOfTheNinjaRoom })));
 const CluedoRoom = lazy(() => import('./components/CluedoRoom').then(m => ({ default: m.CluedoRoom })));
 const TicketToRideRoom = lazy(() => import('./components/TicketToRideRoom').then(m => ({ default: m.TicketToRideRoom })));
+const SplendorRoom = lazy(() => import('./components/SplendorRoom').then(m => ({ default: m.SplendorRoom })));
 
 const SPECTATOR_PLAYER_IDS: string[] = [];
 
@@ -62,6 +63,8 @@ function App() {
               <CluedoRoom {...roomProps} /> :
             gameConfig.gameType === 'ticket-to-ride' ?
               <TicketToRideRoom {...roomProps} /> :
+            gameConfig.gameType === 'splendor' ?
+              <SplendorRoom {...roomProps} /> :
               <NightOfTheNinjaRoom {...roomProps} />
           )}
         </Suspense>

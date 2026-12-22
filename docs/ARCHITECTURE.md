@@ -14,8 +14,8 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
 ┌──────────────────────────────────────────────────────────────────────┐
 │  React Web Client (packages/web-client)                              │
 │  - Code-split Lobby, GameRoom, CatanRoom, ScotlandYardRoom,          │
-│    NightOfTheNinjaRoom + sessionStorage active-session restore       │
-│  - RoomChat, RoomInvite (?join=/?watch=), TurnTimer, SoundEngine     │
+│    NightOfTheNinjaRoom, CluedoRoom, TicketToRideRoom, SplendorRoom   │
+│  - sessionStorage restore, RoomChat, RoomInvite, TurnTimer, SFX      │
 ├──────────────────────────────────────────────────────────────────────┤
 │  Fastify + WebSocket Server (packages/server) + AI (packages/ai)     │
 │  - HTTP room API, public directory, 6-char codes, WS auth & throttling│
@@ -23,7 +23,8 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
 │    AFK TurnTimer, RedisStore & PubSubManager                         │
 ├──────────────────────────────────────────────────────────────────────┤
 │  Pure Game Engines (engine-core, monopoly, catan, scotland-yard,     │
-│                     night-of-the-ninja)                              │
+│                     night-of-the-ninja, cluedo, ticket-to-ride,      │
+│                     splendor)                                        │
 │  - reduce(state, action, rng) -> Result<{ nextState, events }, err>  │
 │  - isValidAction() gate & getStateForPlayer() hidden projections     │
 └──────────────────────────────────────────────────────────────────────┘
@@ -43,7 +44,7 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
 - **Branded IDs (`types.ts`):** `PlayerId` and `PropertyId` nominal brands (`playerId()`, `propertyId()`).
 - **Transitions & RNG:** `Result<IStateTransition<S, E>, string>`; `IRandomProvider { next(): number }` (never `Math.random()`).
 - **`IGameEngine<S, A, E>`:** `getInitialState(playerIds, rng)`, `reduce(state, action, rng)`, `isValidAction(state, action)`, optional `getStateForPlayer?(state, playerId)`.
-- **`GAME_CONFIGS` (`gameConfig.ts`):** `monopoly` (2–8), `catan` (3–4), `scotland-yard` (3–6), `night-of-the-ninja` (4–11), `cluedo` (2–6), `ticket-to-ride` (2–5), validated via own-property `isGameType()`.
+- **`GAME_CONFIGS` (`gameConfig.ts`):** `monopoly` (2–8), `catan` (3–4), `scotland-yard` (3–6), `night-of-the-ninja` (4–11), `cluedo` (2–6), `ticket-to-ride` (2–5), `splendor` (2–4), validated via own-property `isGameType()`.
 
 ### Implemented Game Engines
 - **Monopoly (`@packages/monopoly-engine`, 2–8 players):**
@@ -72,6 +73,10 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
   - **Map & Setup:** Official 2015 USA North America map (`map.ts`) with 36 cities, 100 routes (incl. 22 double-route pairs), 110 Train Car cards (12 each of 8 colors + 14 `LOCOMOTIVE` wilds), 30 Destination Tickets (`cards.ts`), and 45 trains per player. Starts in `INITIAL_TICKETS` (`pendingPlayers`, keep >= 2 of 3; unkept return to bottom of deck) and 5 face-up cards (with the 3-Locomotive wipe rule).
   - **Turns, Double Routes & Final Round:** Active player either draws 2 Train Car cards (face-up `LOCOMOTIVE` on 1st draw ends turn immediately; blocked on 2nd draw; blind deck `LOCOMOTIVE` counts as 1 draw; discard reshuffles on exhaustion), claims a route (`ROUTE_SCORE_TABLE` 1/2/4/7/10/15 pts; 2–3p closes parallel double-route track, 4–5p allows distinct players), or draws 3 Destination Tickets (`KEEP_TICKETS`, keep >= 1). Reaching `<= 2` trains at end of turn triggers one final turn for every player (including trigger).
   - **Scoring & Hidden Info:** Exact Longest Continuous Path (`computeLongestContinuousPath` in `graph.ts`, `+10` pts incl. ties), completed/incomplete Destination Ticket `+/-` scoring, and tie-breakers (score -> completed tickets -> longest path). `getStateForPlayer` scrubs secret decks (`trainDeck`, `trainDiscardPile`, `destinationDeck`) and opponent hands/tickets/pendingTickets while `IN_PROGRESS`. Supports `FORCE_TIMEOUT_STEP` and `RESTART_GAME`.
+- **Splendor (`@packages/splendor-engine`, 2–4 players):**
+  - **Components & Setup:** 90 symmetric Development Cards (`40` Tier 1, `30` Tier 2, `20` Tier 3) + 10 Noble tiles (`+3` VP) in `cards.ts`; 5 gem colors (`DIAMOND`, `SAPPHIRE`, `EMERALD`, `RUBY`, `ONYX`) scaled `4/5/7` for `2/3/4` players + `5` wild `GOLD` tokens; 4 face-up cards per tier + `playerCount + 1` face-up Nobles.
+  - **Turns, Sub-Phases & Victory:** Active player executes `TAKE_TOKENS` (3 distinct colors, short-supply fallback when `< 3` piles remain, or 2 identical when `bank >= 4`), `RESERVE_CARD` (`<= 3` reserved, market or blind deck, `+1` Gold if available), `BUY_CARD` (permanent card `bonuses` discounts + `GOLD` shortfall coverage), or stuck-turn `PASS_TURN`. Exceeding 10 tokens triggers `DISCARD_TOKENS`; qualifying for `>= 2` Nobles triggers `SELECT_NOBLE` (auto-awards on 1; max 1 Noble/turn). Reaching `>= 15` VP triggers the final round so all players complete equal turns, breaking ties by fewest purchased cards.
+  - **System & Hidden Info:** `getStateForPlayer` scrubs `decks[1..3]` (preserving `deckCounts`) and masks opponents' blind-reserved deck cards (`isBlind: true`, `card: null`) while `IN_PROGRESS`. Supports `FORCE_TIMEOUT_STEP` and `RESTART_GAME`.
 
 ---
 
@@ -84,6 +89,7 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
   - `NightOfTheNinjaBot`: drafts, declares Night cards, picks targets/decisions across all resolution sub-steps, and triggers `Mirror Monk`/`Martyr` reactions.
   - `CluedoBot`: tracks deduced Clue cards from hand, table leftovers, `seenCards`, and unanswered 3–6p suggestions; navigates via BFS toward uneliminated rooms (or `CENTER` once solved), handles Red Bonus cards & 2p peeks, and accuses only when certain.
   - `TicketToRideBot`: runs Dijkstra shortest-path planning over owned (`0` cost) and open (`route.length` cost) edges for incomplete Destination Tickets, collects matching Train Car cards, and claims priority routes using minimal Locomotives.
+  - `SplendorBot`: scores affordable market/reserved cards by VP, permanent discount value, and Noble progress; plans target cards by gem deficit; collects 3-distinct or 2-same tokens; reserves high-value cards when needed; and handles `DISCARD_TOKENS` and `SELECT_NOBLE`.
 - **Scheduling (`BotController` + `gameAdapters.ts`):**
   - `resolveBotCandidates()` identifies bot actors across `activeTrade`, `DISCARD_PHASE`, `pendingPlayers` (holding bots in `ROUND_SUMMARY` while humans remain pending), `activePlayerId`, and `currentPlayerIndex`.
   - Runs a 1s `setInterval` sweep (`tickIntervalMs`, clamped `>= 10ms`, `unref()`'d) **plus** fast 250ms event-driven wakeups (`scheduleRoom`) triggered via `roomManager.setOnBotActivity` after bot-room state changes.
@@ -137,16 +143,16 @@ The platform is a **TypeScript npm-workspaces monorepo** enforcing strict separa
 
 ## 6. Web Client (`packages/web-client`)
 
-- **Code Splitting & Session Persistence (`App.tsx`, `vite.config.ts`):** `React.lazy` + `Suspense` splits `Lobby`, `GameRoom`, `CatanRoom`, `ScotlandYardRoom`, and `NightOfTheNinjaRoom` into separate chunks (`vendor-react` and `react-zoom-pan-pinch` isolated). Active room credentials persist in `sessionStorage` (`bgs_active_session`) across reloads until `Leave` (`?join=`/`?watch=` deep links take precedence).
+- **Code Splitting & Session Persistence (`App.tsx`, `vite.config.ts`):** `React.lazy` + `Suspense` splits `Lobby`, `GameRoom`, `CatanRoom`, `ScotlandYardRoom`, `NightOfTheNinjaRoom`, `CluedoRoom`, `TicketToRideRoom`, and `SplendorRoom` into separate chunks (`vendor-react` and `react-zoom-pan-pinch` isolated). Active room credentials persist in `sessionStorage` (`bgs_active_session`) across reloads until `Leave` (`?join=`/`?watch=` deep links take precedence).
 - **Lobby (`Lobby.tsx`):** Polls `GET /rooms` every 5s (paused when `document.visibilityState === 'hidden'`), filters `visibleRooms` with game-type pills + `?gameType=`, displays inline dismissible `role="alert"` errors, supports Hot-Seat vs. Online creation, dynamic `GAME_CONFIGS` player counts, tail-seat `Computer Players` toggles, public-listing opt-in, and manual join/spectate by UUID or code.
 - **Rooms, Shared Widgets & Boards:**
   - `*Room` containers own authenticated WebSockets, immediate event processing (`useToasts` with unmount timer cleanup, `EventLog`, Web Audio `SoundEngine` + `AudioToggle`), `RoomChat` (500-char limit + quick-emoji chips), `RoomInvite` (copy invite link with clipboard guard), `TurnTimer` countdown bar, `RulebookModal`, and `RESTART_GAME` "Play Again" rematch overlays.
-  - **Game-specific UI:** `GameRoom` (`MonopolyBoard` + `BoardSpaces` + shared `ResizeObserver` `spaceCoords` sweep + `Dice3D` + `PropertyManager` + `TradeManager`); `CatanRoom` (`CatanBoard` memoized hex/vertex/edge nodes + `CatanTradeManager` + `CatanDevCardManager` + `CatanDiscardModal` + `CatanRobberVictimModal`); `ScotlandYardRoom` (`ScotlandYardBoard` `react-zoom-pan-pinch` fit-to-screen + `StaticGraph` + `MrXShadow` + Travel Log + `type="password"` Mr. X node input); `NightOfTheNinjaRoom` (`NightOfTheNinjaBoard` + `NightOfTheNinjaResolution` 10 sub-steps + `NightOfTheNinjaCards` + `Private Intel` sidebar + `HOTSEAT_VIEWER` privacy handoff curtain + `ROUND_SUMMARY` ready-check).
+  - **Game-specific UI:** `GameRoom` (`MonopolyBoard` + `BoardSpaces` + shared `ResizeObserver` `spaceCoords` sweep + `Dice3D` + `PropertyManager` + `TradeManager`); `CatanRoom` (`CatanBoard` memoized hex/vertex/edge nodes + `CatanTradeManager` + `CatanDevCardManager` + `CatanDiscardModal` + `CatanRobberVictimModal`); `ScotlandYardRoom` (`ScotlandYardBoard` `react-zoom-pan-pinch` fit-to-screen + `StaticGraph` + `MrXShadow` + Travel Log + `type="password"` Mr. X node input); `NightOfTheNinjaRoom` (`NightOfTheNinjaBoard` + `NightOfTheNinjaResolution` 10 sub-steps + `NightOfTheNinjaCards` + `Private Intel` sidebar + `HOTSEAT_VIEWER` privacy handoff curtain + `ROUND_SUMMARY` ready-check); `CluedoRoom` (`CluedoBoard` 24×24 mansion grid + `CluedoNotepad` + suggestion/disproof & Red Bonus prompts + hot-seat handoff); `TicketToRideRoom` (`TicketToRideBoard` SVG USA map + Train Car bank/hand + Destination Ticket modal + hot-seat handoff); `SplendorRoom` (`SplendorBoard` Tier 1–3 market, Nobles, gem bank + `splendorStyles.ts` + 10-token discard & Noble selection modals + hot-seat handoff).
 
 ---
 
 ## 7. Containerization, CI & Testing
 
-- **Docker (`docker-compose.yml`):** `redis:7-alpine` (AOF + healthcheck), `server` (`packages/server/Dockerfile` building workspace packages incl. `@packages/ai` and running `tsx dist/server.js`), and `client` (`packages/web-client/Dockerfile` incl. `@packages/night-of-the-ninja-engine` + `nginx.conf` with gzip, `immutable` `/assets/` caching, `no-cache` `/index.html`, and SPA fallback).
+- **Docker (`docker-compose.yml`):** `redis:7-alpine` (AOF + healthcheck), `server` (`packages/server/Dockerfile` building workspace packages incl. `@packages/ai` and running `tsx dist/server.js`), and `client` (`packages/web-client/Dockerfile` building all 7 engine workspace packages + `nginx.conf` with gzip, `immutable` `/assets/` caching, `no-cache` `/index.html`, and SPA fallback).
 - **CI / Deployment (`.github/workflows/`):** `ci.yml` gates `main`/PRs on `typecheck`, root + client `oxlint`, `npm test`, and server/client builds. `deploy.yml` syncs `main` to `/opt/board-game-server` on the VPS and runs `docker compose up -d --build --remove-orphans`.
-- **Testing & QA:** See [TESTING.md](./TESTING.md) and [COVERAGE.md](../COVERAGE.md) for the 73-file / 851-test suite, defect register, stress benchmarks, mutation harness (`scripts/qa-mutation.mjs`), live Redis smoke (`scripts/qa-live-redis.mjs`), and Chrome E2E suites (`ui-tests/`).
+- **Testing & QA:** See [TESTING.md](./TESTING.md) and [COVERAGE.md](../COVERAGE.md) for the 77-file / 883-test suite, defect register, stress benchmarks, mutation harness (`scripts/qa-mutation.mjs`), live Redis smoke (`scripts/qa-live-redis.mjs`), and Chrome E2E suites (`ui-tests/`).

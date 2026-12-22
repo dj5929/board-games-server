@@ -30,6 +30,7 @@ const GAME_BADGE: Record<GameType, { bg: string; initial: string }> = {
   'night-of-the-ninja': { bg: 'bg-red-700', initial: 'NN' },
   'cluedo': { bg: 'bg-amber-700', initial: 'CL' },
   'ticket-to-ride': { bg: 'bg-emerald-700', initial: 'TR' },
+  'splendor': { bg: 'bg-indigo-600', initial: 'SP' },
 };
 
 interface Props {
@@ -290,8 +291,15 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
           >
             Ticket to Ride
           </button>
+          <button
+            onClick={() => selectGameType('splendor')}
+            aria-label="Select Splendor"
+            className={`py-2 px-2 rounded-lg font-medium text-sm transition-colors ${gameType === 'splendor' ? 'bg-indigo-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700'}`}
+          >
+            Splendor
+          </button>
         </div>
-        {(gameType === 'scotland-yard' || gameType === 'night-of-the-ninja' || gameType === 'cluedo' || gameType === 'ticket-to-ride') && mode === 'local' && botCount < playerCount - 1 && (
+        {(gameType === 'scotland-yard' || gameType === 'night-of-the-ninja' || gameType === 'cluedo' || gameType === 'ticket-to-ride' || gameType === 'splendor') && mode === 'local' && botCount < playerCount - 1 && (
           <p className="text-xs text-amber-400/90">
             Hot Seat uses a pass-the-device privacy screen between human turns, or fill remaining seats with Computer bots.
           </p>
@@ -359,7 +367,7 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
           <span className="text-xs text-gray-500">{visibleRooms.length} live</span>
         </div>
         <div className="flex gap-1.5 flex-wrap" aria-label="Filter public rooms by game">
-          {(['all', 'monopoly', 'catan', 'scotland-yard', 'night-of-the-ninja', 'cluedo', 'ticket-to-ride'] as const).map((type) => {
+          {(['all', 'monopoly', 'catan', 'scotland-yard', 'night-of-the-ninja', 'cluedo', 'ticket-to-ride', 'splendor'] as const).map((type) => {
             const active = roomFilter === type;
             return (
               <button

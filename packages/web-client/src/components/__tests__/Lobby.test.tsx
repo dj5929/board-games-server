@@ -551,6 +551,13 @@ describe('Lobby', () => {
       expect(screen.getByRole('button', { name: 'Filter to Ticket to Ride rooms' })).toHaveAttribute('aria-pressed', 'true');
     });
     await screen.findByText('No Ticket to Ride rooms right now.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filter to Splendor rooms' }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith(`${API_URL}/rooms?gameType=splendor`);
+      expect(screen.getByRole('button', { name: 'Filter to Splendor rooms' })).toHaveAttribute('aria-pressed', 'true');
+    });
+    await screen.findByText('No Splendor rooms right now.');
   });
 
   it('shows a room code and an Invite copy button on each public room row (Phase 40)', async () => {

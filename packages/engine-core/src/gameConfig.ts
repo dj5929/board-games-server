@@ -4,7 +4,8 @@ export type GameType =
   | 'scotland-yard'
   | 'night-of-the-ninja'
   | 'cluedo'
-  | 'ticket-to-ride';
+  | 'ticket-to-ride'
+  | 'splendor';
 
 export interface GameConfig {
   readonly id: GameType;
@@ -49,6 +50,12 @@ export const GAME_CONFIGS: Record<GameType, GameConfig> = {
     label: 'Ticket to Ride',
     minPlayers: 2,
     maxPlayers: 5
+  },
+  'splendor': {
+    id: 'splendor',
+    label: 'Splendor',
+    minPlayers: 2,
+    maxPlayers: 4
   }
 };
 

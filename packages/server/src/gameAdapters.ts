@@ -38,7 +38,7 @@ export function resolveTimeoutTargets(
       : [];
   }
 
-  if (gameType === 'night-of-the-ninja' || gameType === 'ticket-to-ride') {
+  if (gameType === 'night-of-the-ninja' || gameType === 'ticket-to-ride' || gameType === 'splendor') {
     const targets =
       state.pendingPlayers && state.pendingPlayers.length > 0
         ? state.pendingPlayers
