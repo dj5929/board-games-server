@@ -376,7 +376,7 @@ describe('QA RTL: CatanTradeManager', () => {
     state.board.edges = Object.fromEntries(
       edgeIds.map((id) => [
         id,
-        { ...state.board.edges[id], owner: id === edgeIds[0] ? 'p1' : null, port: id === edgeIds[0] ? 'WOOD' : id === edgeIds[1] ? '3:1' : state.board.edges[id].port },
+        { ...state.board.edges[id], owner: id === edgeIds[0] ? 'p1' : null, port: id === edgeIds[0] ? 'WOOD' : id === edgeIds[1] ? '3:1' : null },
       ])
     );
     // Ensure vertices actually expose the id field used by the component.

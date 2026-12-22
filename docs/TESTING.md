@@ -11,18 +11,18 @@ For per-component V8 coverage, see [COVERAGE.md](../COVERAGE.md). For system arc
 | Layer | Location | Purpose | Current Snapshot |
 | --- | --- | --- | --- |
 | **Baseline unit & integration** | `packages/*/test/**`, `packages/*/__tests__/**`, `packages/web-client/src/**/__tests__/**` | Core TDD suite for engines, AI, server, and React components | **55 files / 609 tests**, all passing |
-| **QA suite** | `qa-*.test.ts` / `qa-*.test.tsx` alongside baseline tests | Adversarial invariants, prototype-key/malformed inputs, hidden-info matrices, HTTP/WS integration, stress/fault injection, RTL tests | **22 files / 274 tests**, all passing (incl. 26 resolved defect regressions) |
+| **QA suite** | `qa-*.test.ts` / `qa-*.test.tsx` alongside baseline tests | Adversarial invariants, prototype-key/malformed inputs, hidden-info matrices, HTTP/WS integration, stress/fault injection, RTL tests | **22 files / 275 tests**, all passing (incl. 27 resolved defect regressions) |
 | **QA tooling** | `scripts/qa-mutation.mjs`, `scripts/qa-live-redis.mjs` | Curated mutation resistance & ephemeral real-Redis verification | 24/24 mutants killed; live Redis passing |
-| **Browser E2E** | `ui-tests/*.e2e.mjs` | Headless Chrome via `puppeteer-core` against live server + client | 3 suites passing |
+| **Browser E2E** | `ui-tests/*.e2e.mjs` + `ui-tests/run-e2e.mjs` | Headless Chrome/Edge via `puppeteer-core` against live server + client across all 7 games | 9 suites passing |
 
-**Root Vitest total (`npm test`):** **77 files / 883 tests** — **883 passed**, **0 failed**, **0 skipped**. `vitest.config.mts` runs all `packages/*` projects, including `web-client`.
+**Root Vitest total (`npm test`):** **77 files / 884 tests** — **884 passed**, **0 failed**, **0 skipped**. `vitest.config.mts` runs all `packages/*` projects, including `web-client`.
 
 ---
 
 ## 2. Commands
 
 ```bash
-# Full workspace suite (77 files / 883 tests)
+# Full workspace suite (77 files / 884 tests)
 npm test
 
 # Single file or coverage
@@ -44,14 +44,22 @@ npx tsx scripts/qa-live-redis.mjs     # Requires redis-server on PATH
 ### Browser E2E (`:3000` + `:5173`)
 
 ```bash
-# Start server and client in separate terminals
+# Self-contained runner (starts server + client, runs suites, tears down cleanly)
+node ui-tests/run-e2e.mjs all
+node ui-tests/run-e2e.mjs monopoly catan scotland-yard night-of-the-ninja cluedo ticket-to-ride splendor
+
+# Or start server and client in separate terminals and run suites individually
 npm run dev --workspace @packages/server
 npm run dev --workspace web-client
-
-# Run suites from repo root
 node ui-tests/rooms-browser.e2e.mjs
 node ui-tests/ai-bots.e2e.mjs
+node ui-tests/monopoly.e2e.mjs
+node ui-tests/catan.e2e.mjs
+node ui-tests/scotland-yard.e2e.mjs
 node ui-tests/night-of-the-ninja.e2e.mjs
+node ui-tests/cluedo.e2e.mjs
+node ui-tests/ticket-to-ride.e2e.mjs
+node ui-tests/splendor.e2e.mjs
 ```
 
 Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpine` (or `redis-server --port 6379 --save "" --appendonly no`) with `REDIS_URL=redis://127.0.0.1:6379`. See `.agents/skills/ui-testing/SKILL.md` for E2E authoring conventions.
@@ -67,7 +75,7 @@ Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpin
 | `packages/monopoly-engine/test/qa-invariants.test.ts` | 24 | Bounds, determinism, deep-freeze immutability, malformed actions, legal walks, projection, house gating |
 | `packages/monopoly-engine/test/qa-known-defects.test.ts` | 2 | `BUG-002` `BUY_HOUSE` rejected on Railroad/Utility |
 | `packages/catan-engine/__tests__/qa-invariants.test.ts` | 18 | Bounds, immutability, malformed actions, restart, legal walks, hidden-info deck/dev-card matrix |
-| `packages/catan-engine/__tests__/qa-known-defects.test.ts` | 6 | `BUG-004` prototype-key vertex/edge IDs fail cleanly |
+| `packages/catan-engine/__tests__/qa-known-defects.test.ts` | 7 | `BUG-004` prototype-key vertex/edge IDs fail cleanly; `BUG-011` 9 coastal maritime ports generated |
 | `packages/scotland-yard-engine/__tests__/qa-invariants.test.ts` | 32 | Bounds, immutability, malformed/restart actions, hidden Mr. X projection, trapped win, special rules, legal walks |
 | `packages/night-of-the-ninja-engine/__tests__/qa-invariants.test.ts` | 29 | Bounds, immutability, malformed/restart actions, full-game walks, hidden hand/House/token/intel matrix |
 | `packages/night-of-the-ninja-engine/__tests__/qa-known-defects.test.ts` | 4 | `BUG-003` strict boolean unknown action; `BUG-005` missing payload rejected |
@@ -84,7 +92,7 @@ Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpin
 | `packages/server/test/qa-stress.test.ts` | 9 | Scale (10/100/1000 rooms), dispatch/chat endurance, cleanup sweep, `MAX_ROOMS`, fault injection |
 | `packages/server/test/qa-known-defects.test.ts` | 7 | `BUG-006` stale close, `BUG-007` invalid filter 400, `BUG-001` proto `gameType` 400, `BUG-008` rate limit 429, `BUG-010` `safeSend` |
 | `packages/web-client/src/components/__tests__/qa-components.test.tsx` | 18 | RTL tests: `CatanDevCardManager`, `CatanDiscardModal`, `CatanRobberVictimModal`, `CatanTradeManager`, `RulebookModal` |
-| **Total** | **274** | **274 passing / 0 failing** |
+| **Total** | **275** | **275 passing / 0 failing** |
 
 ### Core Techniques
 - **Deterministic RNG & Immutability:** Seeded `mulberry32`/`DeterministicRNG` providers; states deep-frozen and `structuredClone`d prior to reduction.
@@ -97,7 +105,7 @@ Optional Redis persistence: `docker run -d --name redis -p 6379:6379 redis:alpin
 
 Confirmed bugs are captured as failing tests in `qa-known-defects.test.ts` (never `.skip`, `.todo`, `test.fails`, or weakened assertions) and converted to permanent passing regression tests upon fix.
 
-### Resolved Defects (10/10 Fixed — 26 Regression Tests Passing)
+### Resolved Defects (11/11 Fixed — 27 Regression Tests Passing)
 
 | ID | Severity | Area | Summary | Regression Tests |
 | --- | --- | --- | --- | ---: |
@@ -111,19 +119,20 @@ Confirmed bugs are captured as failing tests in `qa-known-defects.test.ts` (neve
 | **BUG-008** | Medium | Server HTTP | HTTP routes sit inside an encapsulated `fastify.register(...)` plugin after `@fastify/rate-limit` (100 req/min). | 1 |
 | **BUG-009** | Medium | AI | `CatanBot` proposes `BUILD_ROAD`, dev-card plays, and port-aware bank trades to finish all-bot games. | 2 |
 | **BUG-010** | Medium | Server broadcast | `Room.safeSend()` isolates per-socket write failures so healthy connections still receive frames. | 1 |
+| **BUG-011** | Medium | Catan board generator | `generateBoard()` filters coastal edges via `isLandHex` (`filter(isLandHex).length === 1`) so all 9 maritime ports (`4x 3:1`, `5x 2:1`) are placed. | 1 |
 
 ---
 
 ## 5. Coverage Methodology
 
-Collected via `npm run test:cov` (`@vitest/coverage-v8`, `all: false` import graph). Snapshot (2026-12-22, 77 files / 883 tests):
+Collected via `npm run test:cov` (`@vitest/coverage-v8`, `all: false` import graph). Snapshot (2026-12-22, 77 files / 884 tests):
 
 | Metric | Coverage |
 | --- | ---: |
-| Statements | **85.55%** |
-| Branches | **75.61%** |
-| Functions | **81.78%** |
-| Lines | **87.87%** |
+| Statements | **85.73%** |
+| Branches | **75.72%** |
+| Functions | **81.92%** |
+| Lines | **88.03%** |
 
 See [COVERAGE.md](../COVERAGE.md) for the per-component breakdown and known exceptions (`RedisStore` live branches covered via `qa-live-redis.mjs` + Redis E2E; large room shells covered via `ui-tests/`).
 
@@ -165,7 +174,13 @@ Drives headless Chrome (`C:/Program Files/Google/Chrome/Application/chrome.exe` 
 | --- | --- |
 | `ui-tests/rooms-browser.e2e.mjs` | Public directory create/list/join, live chat + quick emoji + history replay, spectator on full room, private room hidden, `?gameType=` filter |
 | `ui-tests/ai-bots.e2e.mjs` | Bot selector, `bots:["p2"]` POST, bot seat excluded from `/join`, autonomous bot turn after human roll |
-| `ui-tests/night-of-the-ninja.e2e.mjs` | 4-player (1 human + 3 bots) full match to 10+ Honor, bot seat exclusion, spectator masking, Play Again rematch, 4-human hot-seat handoff |
+| `ui-tests/monopoly.e2e.mjs` | 40-space board, online 2P + spectator, Roll/Buy, `PropertyManager` build guard + mortgage/unmortgage, `TradeManager`/`TradeNotification` guards + reject/accept, `Restart` modal, `AudioToggle`/`RoomInvite`/`RulebookModal`/`Event Log`/`RoomChat` |
+| `ui-tests/catan.e2e.mjs` | 19-hex SVG + coastal ports, 2-round initial placement + disconnected-road rejection, `MAIN_TURN` roll/end-turn guard, build toggles, `CatanTradeManager`, `CatanDevCardManager`, bot round, spectator, `AudioToggle`/`RoomInvite`/`RulebookModal`/`Event Log`/`RoomChat` |
+| `ui-tests/scotland-yard.e2e.mjs` | 199-node SVG + zoom/reset, Mr. X hidden location masking vs Turn 3 reveal, invalid node toast, Double Move 2-step execution, detective bots, hot-seat Mr. X privacy curtain, `AudioToggle`/`RoomInvite`/`RoomChat` |
+| `ui-tests/night-of-the-ninja.e2e.mjs` | 4-player (1 human + 3 bots) full match to 10+ Honor, phase stepper, draft guard, `Hide/Show House`, bot seat exclusion, spectator masking, Play Again rematch, 4-human hot-seat handoff + `Lock Hand`, `AudioToggle`/`RoomInvite`/`RulebookModal`/`Event Log`/`RoomChat` |
+| `ui-tests/cluedo.e2e.mjs` | 24x24 mansion grid, `CluedoNotepad` auto-cross + manual mark cycle, Red Bonus + Suggestion/Disprove, wrong-accusation elimination (`OUT`) + bot Case File solve + Murder Envelope + Play Again, 2P hot-seat curtain, spectator masking, `AudioToggle`/`RoomInvite`/`RulebookModal`/`Investigation Log`/`RoomChat` |
+| `ui-tests/ticket-to-ride.e2e.mjs` | 100-route USA SVG, initial `>=2` & mid-game `>=1` ticket guards, 2nd-draw Locomotive restriction, route claim + Gray route color, full match to Final Standings + Play Again, 2P hot-seat curtain, spectator masking, `AudioToggle`/`RoomInvite`/`RulebookModal`/`Event Log`/`RoomChat` |
+| `ui-tests/splendor.e2e.mjs` | 3-tier 12-card market + Nobles + Bank, `Take Gems` guard, blind reserve + Gold + spectator masking, 10-token `DISCARD_TOKENS` limit, full match to >=15 VP Winner + Play Again, 2P hot-seat curtain, `AudioToggle`/`RoomInvite`/`RulebookModal`/`Event Log`/`RoomChat` |
 
 ---
 

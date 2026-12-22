@@ -74,3 +74,29 @@ describe('KNOWN DEFECT BUG-004: Catan rejects Object.prototype keys as vertex/ed
     expect(result!.success).toBe(false);
   });
 });
+
+/**
+ * KNOWN DEFECT BUG-011 (Medium): generateBoard() checked `adjacentHexes.length === 1`
+ * to find outer coastal edges, even though `createBoardGraph()` populates `adjacentHexes`
+ * with both the land hex and the off-board water coordinate (`length === 2`), leaving
+ * every edge with `port: null` and zero maritime ports on the board.
+ */
+describe('KNOWN DEFECT BUG-011: Catan generateBoard places all 9 coastal maritime ports', () => {
+  it('generates 4 generic 3:1 ports and 5 specialized 2:1 resource ports on outer edges', () => {
+    const state = CatanEngine.getInitialState(
+      [playerId('p1'), playerId('p2'), playerId('p3')],
+      new DeterministicRNG([0.2, 0.4, 0.6, 0.8])
+    );
+    const ports = Object.values(state.board.edges)
+      .map(e => e.port)
+      .filter((p): p is NonNullable<typeof p> => p !== null);
+
+    expect(ports).toHaveLength(9);
+    expect(ports.filter(p => p === '3:1')).toHaveLength(4);
+    expect(ports.filter(p => p === 'WOOD')).toHaveLength(1);
+    expect(ports.filter(p => p === 'BRICK')).toHaveLength(1);
+    expect(ports.filter(p => p === 'SHEEP')).toHaveLength(1);
+    expect(ports.filter(p => p === 'WHEAT')).toHaveLength(1);
+    expect(ports.filter(p => p === 'ORE')).toHaveLength(1);
+  });
+});

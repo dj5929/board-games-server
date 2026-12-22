@@ -41,7 +41,7 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 
 | Command | Purpose |
 | --- | --- |
-| `npm test` | Run full Vitest suite (77 files / 883 tests: 55/609 baseline + 22/274 QA) |
+| `npm test` | Run full Vitest suite (77 files / 884 tests: 55/609 baseline + 22/275 QA) |
 | `npm run test:cov` | Run tests with V8 coverage report |
 | `npm run typecheck` | Type-check root, engines, `@packages/ai`, and `@packages/server` |
 | `npm run lint` | Lint engines, `@packages/ai`, and `@packages/server` via `oxlint` |
@@ -50,7 +50,7 @@ npm run dev --workspace web-client         # Vite dev client    -> http://localh
 | `npm run build --workspace web-client` | Type-check (`tsc -b`) and build `web-client` production bundle |
 | `node scripts/qa-mutation.mjs` | Run curated 24-mutant harness (requires clean target files) |
 | `npx tsx scripts/qa-live-redis.mjs` | Ephemeral `redis-server` persistence/SCAN/PubSub smoke test |
-| `node ui-tests/<suite>.e2e.mjs` | Run Chrome E2E (`rooms-browser`, `ai-bots`, `night-of-the-ninja`) against `:3000` + `:5173` |
+| `node ui-tests/run-e2e.mjs all` | Run Chrome E2E across all 7 games (`rooms-browser`, `ai-bots`, `monopoly`, `catan`, `scotland-yard`, `night-of-the-ninja`, `cluedo`, `ticket-to-ride`, `splendor`) against `:3000` + `:5173` |
 
 ---
 
@@ -119,7 +119,7 @@ sudo mkdir -p /opt/board-game-server && sudo chown $USER /opt/board-game-server
 ## Docs
 
 - **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** — Engine contracts, server/AI internals, persistence/PubSub, client pipeline, deployment.
-- **[docs/TESTING.md](./docs/TESTING.md)** — Test layers, QA inventory, resolved defect register (`BUG-001`–`BUG-010`), stress/mutation/live-Redis/E2E guides.
+- **[docs/TESTING.md](./docs/TESTING.md)** — Test layers, QA inventory, resolved defect register (`BUG-001`–`BUG-011`), stress/mutation/live-Redis/E2E guides.
 - **[COVERAGE.md](./COVERAGE.md)** — Vitest V8 coverage matrix and known exceptions.
 - **[FIXES.md](./FIXES.md)** — Audit & bug-fix log.
 - **[PROJECT_TRACKER.md](./PROJECT_TRACKER.md)** — Incomplete tasks, upcoming work, and deferred backlog.

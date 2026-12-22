@@ -1,10 +1,10 @@
 # Codebase Fixes & Audit Log
 
-Resolved defects, security/systems audit findings, and hardening fixes across the platform. For the 10 QA-tracked defects (`BUG-001`–`BUG-010`) and their 26 regression tests, see [docs/TESTING.md §4](docs/TESTING.md#4-known-defect-policy--defect-register).
+Resolved defects, security/systems audit findings, and hardening fixes across the platform. For the 11 QA-tracked defects (`BUG-001`–`BUG-011`) and their 27 regression tests, see [docs/TESTING.md §4](docs/TESTING.md#4-defect-policy--register).
 
 ---
 
-## QA Defect Register (`BUG-001`–`BUG-010`, All Fixed)
+## QA Defect Register (`BUG-001`–`BUG-011`, All Fixed)
 
 | ID | Area | Fix |
 | --- | --- | --- |
@@ -15,6 +15,7 @@ Resolved defects, security/systems audit findings, and hardening fixes across th
 | **BUG-006, 010** | `Room.ts` / `server.ts` | Identity-checked `removeConnection`/`removeSpectatorConnection` prevent stale closes from evicting replacement sockets; `Room.safeSend()` isolates failing sends. |
 | **BUG-007, 008** | `server.ts` | `GET /rooms?gameType=<invalid>` returns `400`; HTTP routes registered inside an encapsulated `fastify.register(...)` plugin after `@fastify/rate-limit`. |
 | **BUG-009** | `CatanBot` | Added `BUILD_ROAD`, `PLAY_ROAD_BUILDING`/`YEAR_OF_PLENTY`/`MONOPOLY`, port-aware `bankTrade`, and abundance discards so all-bot games finish. |
+| **BUG-011** | `catan-engine/board.ts` | Filtered outer coastal edges using `isLandHex` (`adjacentHexes.filter(isLandHex).length === 1`) instead of `adjacentHexes.length === 1`, restoring all 9 maritime ports (`4× 3:1`, `5× 2:1`). |
 
 ---
 

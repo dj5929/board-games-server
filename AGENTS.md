@@ -1,6 +1,6 @@
 # Universal Multiplayer Board Game Platform (Agent Rules)
 
-**Current State:** Phases 1–42 + Night of the Ninja (Phases 1–5) + Cluedo (Phases 1–5) + Ticket to Ride (Phases 1–5) + Splendor (Phases 1–5) complete. Full Vitest suite green (**77 files / 883 tests**: 55/609 baseline + 22/274 QA, 0 failed, 0 skipped, incl. 26 resolved `BUG-001`–`BUG-010` regressions). Root `typecheck`, root + client `oxlint` (0 errors, 0 warnings), and server/client production builds pass.
+**Current State:** Phases 1–42 + Night of the Ninja (Phases 1–5) + Cluedo (Phases 1–5) + Ticket to Ride (Phases 1–5) + Splendor (Phases 1–5) complete. Full Vitest suite green (**77 files / 884 tests**: 55/609 baseline + 22/275 QA, 0 failed, 0 skipped, incl. 27 resolved `BUG-001`–`BUG-011` regressions). Root `typecheck`, root + client `oxlint` (0 errors, 0 warnings), and server/client production builds pass.
 
 - **Engines (`@packages/*-engine`):** Monopoly (2–8), Catan (3–4, two-round placement), Scotland Yard (3–6, hidden movement + `getStateForPlayer` + trapped Mr. X win check), Night of the Ninja (4–11, 2-pass draft, 5-step night abilities, reactions, House reveal/Honor scoring, `getStateForPlayer`), Cluedo (2–6, Hasbro 2011 mansion grid, Secret Passages & Joining Doors, Red Bonus cards, 2-player variant, `getStateForPlayer`), Ticket to Ride (2–5, USA 2015 map, 30 Destination Tickets, Longest Continuous Path, `getStateForPlayer`), Splendor (2–4, 90 Development Cards, 10 Nobles, 10-token limit, `getStateForPlayer`). All engines support `RESTART_GAME` / `GAME_RESTARTED` and AFK timeout actions (`FORCE_END_TURN` / `FORCE_SUBPHASE_STEP` / `SKIP_TURN` / `FORCE_TIMEOUT_STEP`).
 - **AI & Server (`@packages/ai`, `@packages/server`):** Stateless bots (`MonopolyBot`, `CatanBot`, `ScotlandYardBot`, `NightOfTheNinjaBot`, `CluedoBot`, `TicketToRideBot`, `SplendorBot`) driven by `BotController` (1s sweep + 250ms event-driven wakeup via `scheduleRoom`); shared `gameAdapters.ts` (`resolveTimeoutTargets`, `resolveBotCandidates`); Fastify 5 + WS + Zod 4 per-game schemas; `RedisStore` (`redisReplacer`/`redisReviver` for `Infinity`/`NaN`, optional TTL) + `PubSubManager`; WS token-bucket throttling; hot-seat owner dispatch + `HOTSEAT_VIEWER`; spectator mode; public directory (`GET /rooms`); `CHAT_HISTORY` (`MAX_CHAT_HISTORY=50`); 6-char invite codes (`RoomManager.resolveRoom`).
@@ -8,7 +8,7 @@
 
 **Local dev & checks:**
 - Server uses `REDIS_URL` if set, otherwise falls back to an in-memory `Map` (for local Redis: `docker run -d --name redis -p 6379:6379 redis:alpine`; ignore `dump.rdb`).
-- E2E (`ui-tests/*.e2e.mjs`): `puppeteer-core` against `:5173` + `:3000` (`rooms-browser`, `ai-bots`, `night-of-the-ninja`).
+- E2E (`ui-tests/*.e2e.mjs`, `node ui-tests/run-e2e.mjs all`): `puppeteer-core` against `:5173` + `:3000` (`rooms-browser`, `ai-bots`, `monopoly`, `catan`, `scotland-yard`, `night-of-the-ninja`, `cluedo`, `ticket-to-ride`, `splendor`).
 - QA tooling: `node scripts/qa-mutation.mjs` (24/24 mutants), `npx tsx scripts/qa-live-redis.mjs` (ephemeral Redis), `npm run test:cov` (V8 coverage).
 - Docs: [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) (implemented system & games) · [docs/TESTING.md](./docs/TESTING.md) · [COVERAGE.md](./COVERAGE.md) · [FIXES.md](./FIXES.md) · [PROJECT_TRACKER.md](./PROJECT_TRACKER.md) (incomplete & deferred work).
 

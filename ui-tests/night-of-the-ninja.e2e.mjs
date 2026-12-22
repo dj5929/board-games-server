@@ -10,6 +10,13 @@
  */
 import puppeteer from 'puppeteer-core';
 import { access } from 'node:fs/promises';
+import {
+  verifyAudioToggle,
+  verifyEventLogDrawer,
+  verifyRoomChatRoundTrip,
+  verifyRoomInviteCopy,
+  verifyRulebookModal,
+} from './helpers.mjs';
 
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const CLIENT_URL = 'http://localhost:5173';
@@ -260,6 +267,27 @@ async function main() {
     const roomCode = roomCodeMatch[1];
     console.log(`   PASS: entered room (code ${roomCode}) directly as p1`);
 
+    // Verify Night of the Ninja UI elements & guards
+    const stepperText = await page1.$eval('[aria-label="Night phase order"]', (el) => el.textContent || '');
+    for (const label of ['1. Spy', '2. Mystic', '3. Trickster', '4. Blind Assassin', '5. Shinobi']) {
+      if (!stepperText.includes(label)) throw new Error(`Missing Night phase stepper item: ${label}`);
+    }
+    const confirmDraftDisabled = await page1.$$eval('button', (btns) => {
+      const b = btns.find((x) => x.textContent.trim() === 'Confirm Draft Pick');
+      return Boolean(b && b.disabled);
+    });
+    if (!confirmDraftDisabled) throw new Error('Confirm Draft Pick must be disabled before selecting a card');
+
+    await clickButtonByText(page1, 'Hide House');
+    await retry(async () => (await bodyText(page1)).includes('Hidden (click Show)'), {
+      label: 'Hide House toggle',
+    });
+    await clickButtonByText(page1, 'Show House');
+    await verifyAudioToggle(page1);
+    await verifyRoomInviteCopy(page1, roomCode);
+    await verifyRulebookModal(page1, 'Night of the Ninja Rules');
+    console.log('   PASS: Phase stepper, Confirm Draft guard, Hide/Show House, AudioToggle, RoomInvite & RulebookModal verified');
+
     // Confirm bot seats are excluded from joining (400 Room is full via Node fetch)
     const joinRes = await fetch(`${API_URL}/rooms/${roomCode}/join`, { method: 'POST' });
     if (joinRes.status !== 400) {
@@ -321,6 +349,10 @@ async function main() {
     }, { label: 'rematch to reset to Round 1 Draft Pass 1' });
     console.log('   PASS: Play Again rematch reset the room to Round 1 Draft Pass 1');
 
+    await verifyEventLogDrawer(page1, { toggleText: 'Event Log', closeText: 'Hide Log', heading: 'Event Log' });
+    await verifyRoomChatRoundTrip(page1, page2, 'notn-chat-ok');
+    console.log('   PASS: Event Log drawer & RoomChat round-trip verified');
+
     // -- 4. Multi-Human Hot-Seat Privacy Handoff --
     console.log('4) Testing Multi-Human Hot-Seat privacy handoff (4 humans, 0 bots)');
     await openLobby(page3);
@@ -359,7 +391,11 @@ async function main() {
     await retry(async () => (await bodyText(page3)).includes('Your Secret Identity (p2)'), {
       label: 'p2 secret identity to reveal',
     });
-    console.log('   PASS: p2 revealed p2 hand on the same device');
+    await clickButtonByText(page3, 'Lock Hand');
+    await retry(async () => (await bodyText(page3)).includes('Pass the device to p2') && !(await bodyText(page3)).includes('Your Secret Identity (p2)'), {
+      label: 'Lock Hand to re-mask p2',
+    });
+    console.log('   PASS: p2 revealed p2 hand and Lock Hand re-masked behind curtain');
 
     console.log('\n=== RESULT: PASS ===');
   } finally {

@@ -80,6 +80,9 @@ const dismissCardModal = (page) =>
   });
 const bodyText = (page) => page.evaluate(() => document.body.innerText);
 const openLobby = async (page) => {
+  await page.evaluate(() => {
+    try { sessionStorage.removeItem('bgs_active_session'); } catch {}
+  }).catch(() => {});
   await page.goto(CLIENT_URL, { waitUntil: 'networkidle0', timeout: 30000 });
   await page.waitForSelector('text=Welcome to the Lobby', { timeout: 15000 });
 };

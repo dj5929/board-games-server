@@ -137,21 +137,32 @@ export function generateBoard(rng: IRandomProvider) {
   const portTypes: PortType[] = ['3:1', '3:1', '3:1', '3:1', 'WOOD', 'BRICK', 'SHEEP', 'WHEAT', 'ORE'];
   const shuffledPorts = shuffleArray(portTypes, rng) as PortType[];
   
+  const isLandHex = (hexId: string): boolean => {
+    const [qStr, rStr] = hexId.split(',');
+    const q = Number(qStr);
+    const r = Number(rStr);
+    return Math.abs(q) <= 2 && Math.abs(r) <= 2 && Math.abs(-q - r) <= 2;
+  };
+  const isOuterEdge = (eId: string): boolean => {
+    const edge = boardGraph.edges[eId];
+    return edge !== undefined && edge.adjacentHexes.filter(isLandHex).length === 1;
+  };
+
   // Find all outer edges
-  const outerEdges = Object.keys(boardGraph.edges).filter(eId => boardGraph.edges[eId]!.adjacentHexes.length === 1);
-  
+  const outerEdges = Object.keys(boardGraph.edges).filter(isOuterEdge);
+
   // Trace the perimeter to order the outer edges
   const perimeterEdges: string[] = [];
   if (outerEdges.length > 0) {
     let currentEdge = outerEdges[0]!;
     let currentVertex = boardGraph.edges[currentEdge]!.adjacentVertices[0]!;
-    
+
     for (let i = 0; i < outerEdges.length; i++) {
       perimeterEdges.push(currentEdge);
       const nextVertex = boardGraph.edges[currentEdge]!.adjacentVertices.find(v => v !== currentVertex)!;
       // Find the next outer edge connected to nextVertex
-      const nextEdge = boardGraph.vertices[nextVertex]!.adjacentEdges.find(e => 
-        e !== currentEdge && boardGraph.edges[e]!.adjacentHexes.length === 1
+      const nextEdge = boardGraph.vertices[nextVertex]!.adjacentEdges.find(e =>
+        e !== currentEdge && isOuterEdge(e)
       );
       if (nextEdge) {
         currentEdge = nextEdge;
