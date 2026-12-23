@@ -7,8 +7,8 @@ export interface GameConfig {
   localPlayerIds: string[];
   gameType: GameType;
   sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
+  spectatorId?: string | undefined;
+  roomCode?: string | undefined;
 }
 
 export function loadStoredSession(): GameConfig | null {

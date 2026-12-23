@@ -27,15 +27,15 @@ import { RoomInvite } from './RoomInvite';
 import { RulebookModal } from './RulebookModal';
 import { TurnTimer } from './TurnTimer';
 import { RoomShell } from './RoomShell';
-import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
+import { useGameRoom, type RoomFrame, type RoomFrameContext } from '../hooks/useGameRoom';
 import { SoundEngine } from '../utils/SoundEngine';
 
 interface Props {
   roomId: string;
   localPlayerIds: string[];
   sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
+  spectatorId?: string | undefined;
+  roomCode?: string | undefined;
   onLeave: () => void;
 }
 
@@ -125,7 +125,7 @@ export function CluedoRoom({
   const isSpectator = Boolean(spectatorId);
   const stepKeyRef = useRef('');
 
-  function handleFrame(msg: any, ctx: RoomFrameContext) {
+  function handleFrame(msg: RoomFrame, ctx: RoomFrameContext) {
     if (msg.type === 'STATE_UPDATE') {
       const nextState = msg.state as CluedoState;
       const nextKey = `${nextState.phase}:${nextState.turnNumber}:${nextState.activePlayerId ?? ''}:${nextState.activeResponderId ?? ''}`;

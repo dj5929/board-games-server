@@ -1,6 +1,11 @@
 import { useEffect, useState, useMemo } from 'react';
-import type { IMonopolyState } from '@packages/monopoly-engine';
-import { BOARD_SPACES } from '@packages/monopoly-engine';
+import type { IMonopolyState, MonopolyEvent, MonopolyJailCause } from '@packages/monopoly-engine';
+import {
+  BOARD_SPACES,
+  CHANCE_CARDS,
+  COMMUNITY_CHEST_CARDS,
+  canBuyPropertyOnCurrentSpace,
+} from '@packages/monopoly-engine';
 import { MonopolyBoard } from './MonopolyBoard';
 import { PropertyManager } from './PropertyManager';
 import { TradeManager } from './TradeManager';
@@ -11,15 +16,26 @@ import { RulebookModal } from './RulebookModal';
 import { TurnTimer } from './TurnTimer';
 import { RoomInvite } from './RoomInvite';
 import { RoomShell } from './RoomShell';
-import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
+import { useGameRoom, type RoomFrame, type RoomFrameContext } from '../hooks/useGameRoom';
 
 interface Props {
   roomId: string;
   localPlayerIds: string[];
   sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
+  spectatorId?: string | undefined;
+  roomCode?: string | undefined;
   onLeave: () => void;
+}
+
+function formatJailCause(cause: MonopolyJailCause): string {
+  switch (cause) {
+    case 'THREE_DOUBLES':
+      return 'Speeding (3 Doubles)';
+    case 'GO_TO_JAIL_SPACE':
+      return 'Landed on Go To Jail';
+    case 'CARD':
+      return 'Chance/Chest Card';
+  }
 }
 
 export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, roomCode, onLeave }: Props) {
@@ -33,11 +49,11 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
   const [diceRoll, setDiceRoll] = useState<{dice1: number, dice2: number} | null>(null);
   const isSpectator = !!spectatorId;
 
-  function handleFrame(data: any, ctx: RoomFrameContext) {
+  function handleFrame(data: RoomFrame, ctx: RoomFrameContext) {
     if (data.type === 'STATE_UPDATE') {
-      setState(data.state);
+      setState(data.state as IMonopolyState);
     } else if (data.type === 'EVENTS') {
-      data.events.forEach((ev: any) => {
+      ((data.events ?? []) as MonopolyEvent[]).forEach(ev => {
         let msg = '';
         if (ev.type === 'TURN_TIMED_OUT') {
           msg = `${ev.playerId} ran out of time. Turn passed to ${ev.nextPlayerId}.`;
@@ -53,10 +69,11 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
           msg = `${ev.playerId} passed GO and collected $${ev.amount}!`;
           SoundEngine.playCashRegister();
         } else if (ev.type === 'TAX_PAID') {
-          msg = `${ev.playerId} paid $${ev.amount} for ${ev.taxName}.`;
+          const taxSpace = BOARD_SPACES.find(s => s.id === ev.propertyId);
+          msg = `${ev.playerId} paid $${ev.amount} for ${taxSpace?.name ?? ev.propertyId}.`;
           SoundEngine.playCashRegister();
         } else if (ev.type === 'WENT_TO_JAIL') {
-          msg = `${ev.playerId} went to Jail! (${ev.reason})`;
+          msg = `${ev.playerId} went to Jail! (${formatJailCause(ev.cause)})`;
           SoundEngine.playJailBars();
         } else if (ev.type === 'GAME_RESTARTED') {
           msg = `The game was restarted.`;
@@ -71,9 +88,11 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
           SoundEngine.playDiceRoll();
           setDiceRoll({ dice1: ev.dice1, dice2: ev.dice2 });
         } else if (ev.type === 'CARD_DRAWN') {
-          msg = `${ev.playerId} drew a ${ev.deck === 'CHANCE' ? 'Chance' : 'Community Chest'} card: "${ev.text}"`;
+          const cardDeck = ev.deck === 'CHANCE' ? CHANCE_CARDS : COMMUNITY_CHEST_CARDS;
+          const cardText = cardDeck.find(c => c.id === ev.cardId)?.text ?? ev.cardId;
+          msg = `${ev.playerId} drew a ${ev.deck === 'CHANCE' ? 'Chance' : 'Community Chest'} card: "${cardText}"`;
           if (stableLocalPlayerIds.includes(ev.playerId)) {
-            setDrawnCard({ deck: ev.deck, text: ev.text });
+            setDrawnCard({ deck: ev.deck, text: cardText });
           }
         } else if (ev.type === 'JAIL_CARD_USED') {
           msg = `${ev.playerId} used a Get Out of Jail Free card!`;
@@ -86,7 +105,7 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
     } else if (data.type === 'ACTION_REJECTED') {
       ctx.addToast(`Action rejected: ${data.error}`);
     } else if (data.type === 'ERROR') {
-      setError(data.error);
+      setError(data.error ?? 'Connection error');
     }
   }
 
@@ -130,7 +149,7 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
   }, [currentTurnPlayerId, localPlayerIds]);
 
   // Use the active player's ID for all dispatched actions when it's our turn
-  const activePlayerId = state ? state.players[state.currentPlayerIndex].id : '';
+  const activePlayerId = state?.players[state.currentPlayerIndex]?.id ?? '';
 
   // Derived data memoized so renders don't re-scan ownership / re-find spaces.
   // Active player's owned property cards:
@@ -179,7 +198,7 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
     sendAction({ type: 'DECLARE_BANKRUPTCY', playerId: activePlayerId });
   };
 
-  const handleProposeTrade = (trade: any) => {
+  const handleProposeTrade = (trade: { toPlayerId: string; offeredProperties: string[]; requestedProperties: string[]; offeredMoney: number; requestedMoney: number }) => {
     sendAction({ type: 'PROPOSE_TRADE', playerId: activePlayerId, ...trade });
     setShowTradeManager(false);
   };
@@ -211,18 +230,16 @@ export function GameRoom({ roomId, localPlayerIds, sessionToken, spectatorId, ro
 
   const isMyTurn = localPlayerIds.includes(activePlayerId);
   const activePlayer = state.players[state.currentPlayerIndex];
+  if (!activePlayer) {
+    return <div className="text-xl text-red-400">Invalid game state: active player missing.</div>;
+  }
   const activePlayerSpace = BOARD_SPACES[activePlayer.position];
   
   let canBuy = false;
   let currentSpace = null;
   if (isMyTurn) {
-    currentSpace = activePlayerSpace;
-    if (currentSpace && currentSpace.type === 'PROPERTY') {
-      const isOwned = !!state.ownership[currentSpace.id];
-      if (!isOwned && (currentSpace.price || 0) <= activePlayer.money) {
-        canBuy = true;
-      }
-    }
+    currentSpace = activePlayerSpace ?? null;
+    canBuy = canBuyPropertyOnCurrentSpace(state, activePlayerId);
   }
 
   return (

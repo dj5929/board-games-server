@@ -28,8 +28,15 @@ export type ScotlandYardAction =
   | { type: 'SKIP_TURN'; playerId: PlayerId }
   | { type: 'RESTART_GAME'; playerId: PlayerId };
 
+export type GameOverReasonCode =
+  | 'ALL_DETECTIVES_STUCK'
+  | 'MR_X_TRAPPED'
+  | 'MR_X_MOVED_TO_DETECTIVE'
+  | 'MR_X_CAUGHT'
+  | 'MR_X_SURVIVED_24_ROUNDS';
+
 export type ScotlandYardEvent = 
   | { type: 'PLAYER_MOVED'; payload: { playerId: PlayerId; targetNode?: number | undefined; ticketType: TransportType } }
   | { type: 'TURN_SKIPPED'; payload: { playerId: PlayerId; nextPlayerId: PlayerId } }
   | { type: 'GAME_RESTARTED' }
-  | { type: 'GAME_OVER'; payload: { winner: PlayerRole; reason: string } };
+  | { type: 'GAME_OVER'; payload: { winner: PlayerRole; reasonCode: GameOverReasonCode } };

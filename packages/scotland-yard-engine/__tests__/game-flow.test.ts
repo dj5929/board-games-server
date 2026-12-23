@@ -120,7 +120,7 @@ describe('ScotlandYardEngine - Game Flow', () => {
     if (!res.success) return;
     expect(res.data.nextState.status).toBe('FINISHED');
     expect(res.data.nextState.winner).toBe('DETECTIVE');
-    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X moved to a detective!' } });
+    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_MOVED_TO_DETECTIVE' } });
   });
 
   it('ends the game when a detective moves onto Mr X', () => {
@@ -134,7 +134,7 @@ describe('ScotlandYardEngine - Game Flow', () => {
     if (!res.success) return;
     expect(res.data.nextState.status).toBe('FINISHED');
     expect(res.data.nextState.winner).toBe('DETECTIVE');
-    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X was caught!' } });
+    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_CAUGHT' } });
   });
 
   it('lets Mr X win after surviving 24 moves', () => {
@@ -146,7 +146,7 @@ describe('ScotlandYardEngine - Game Flow', () => {
     if (!res.success) return;
     expect(res.data.nextState.status).toBe('FINISHED');
     expect(res.data.nextState.winner).toBe('MR_X');
-    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'MR_X', reason: 'Mr. X survived 24 rounds!' } });
+    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'MR_X', reasonCode: 'MR_X_SURVIVED_24_ROUNDS' } });
   });
 
   it('awards Mr X the win when all detectives are stuck', () => {
@@ -159,7 +159,7 @@ describe('ScotlandYardEngine - Game Flow', () => {
     if (!res.success) return;
     expect(res.data.nextState.status).toBe('FINISHED');
     expect(res.data.nextState.winner).toBe('MR_X');
-    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'MR_X', reason: 'All detectives are stuck!' } });
+    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'MR_X', reasonCode: 'ALL_DETECTIVES_STUCK' } });
   });
 
   it('awards Detectives the win when Mr X has no legal moves on his turn', () => {
@@ -173,7 +173,7 @@ describe('ScotlandYardEngine - Game Flow', () => {
     if (!res.success) return;
     expect(res.data.nextState.status).toBe('FINISHED');
     expect(res.data.nextState.winner).toBe('DETECTIVE');
-    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X is trapped!' } });
+    expect(res.data.events).toContainEqual({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_TRAPPED' } });
   });
 
   it('skips a detective with no tickets and continues to the next', () => {

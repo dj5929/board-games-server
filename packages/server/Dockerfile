@@ -15,10 +15,12 @@ COPY packages/ticket-to-ride-engine/package.json packages/ticket-to-ride-engine/
 COPY packages/splendor-engine/package.json packages/splendor-engine/
 COPY packages/ai/package.json packages/ai/
 COPY packages/server/package.json packages/server/
+COPY packages/web-client/package.json packages/web-client/
 
 RUN npm ci
 
-# Copy engine sources (compiled into server dist by tsc project references)
+# Copy workspace sources; every @packages/* package compiles to dist/ so the
+# server's plain CommonJS runtime can require them under Node without tsx.
 COPY tsconfig.json ./
 COPY packages/engine-core ./packages/engine-core
 COPY packages/monopoly-engine ./packages/monopoly-engine
@@ -31,32 +33,25 @@ COPY packages/splendor-engine ./packages/splendor-engine
 COPY packages/ai ./packages/ai
 COPY packages/server ./packages/server
 
-# Build server to dist/server.js (also compiles referenced engine sources)
-RUN npm run build --workspace @packages/server
+# Compile every workspace package to dist/ and build the server bundle
+RUN npm run build
 
 # ---------- Runtime stage ----------
 FROM node:24-alpine AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 
-# Copy everything so workspace source packages (@packages/* -> src/index.ts) resolve
+# Copy manifests, compiled workspace packages (package.json + dist) and install
+# production dependencies only. Workspace links resolve package "require"
+# exports to dist/index.js under plain Node.
 COPY --from=build /app/package.json ./
 COPY --from=build /app/package-lock.json ./
-COPY --from=build /app/tsconfig.json ./
-COPY --from=build /app/packages/engine-core ./packages/engine-core
-COPY --from=build /app/packages/monopoly-engine ./packages/monopoly-engine
-COPY --from=build /app/packages/catan-engine ./packages/catan-engine
-COPY --from=build /app/packages/scotland-yard-engine ./packages/scotland-yard-engine
-COPY --from=build /app/packages/night-of-the-ninja-engine ./packages/night-of-the-ninja-engine
-COPY --from=build /app/packages/cluedo-engine ./packages/cluedo-engine
-COPY --from=build /app/packages/ticket-to-ride-engine ./packages/ticket-to-ride-engine
-COPY --from=build /app/packages/splendor-engine ./packages/splendor-engine
-COPY --from=build /app/packages/ai ./packages/ai
-COPY --from=build /app/packages/server ./packages/server
+COPY --from=build /app/packages ./packages
 
-# Install prod deps + tsx (tsx is a prod dep of server; tsx transpiles .ts workspace entry points at runtime)
 RUN npm ci --omit=dev
 
 EXPOSE 3000
 ENV HOST=0.0.0.0 PORT=3000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 CMD ["node", "packages/server/dist/server.js"]

@@ -9,6 +9,7 @@
     "packages/*"
   ],
   "scripts": {
+    "build": "npm run build --workspace=@packages/engine-core && npm run build --workspace=@packages/monopoly-engine && npm run build --workspace=@packages/catan-engine && npm run build --workspace=@packages/scotland-yard-engine && npm run build --workspace=@packages/night-of-the-ninja-engine && npm run build --workspace=@packages/cluedo-engine && npm run build --workspace=@packages/ticket-to-ride-engine && npm run build --workspace=@packages/splendor-engine && npm run build --workspace=@packages/ai && npm run build --workspace=@packages/server",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
@@ -23,11 +24,8 @@
     "@vitest/coverage-v8": "^4.1.11",
     "ioredis-mock": "^8.13.1",
     "oxlint": "^1.80.0",
+    "puppeteer-core": "^25.10.0",
     "typescript": "~6.0.3",
-    "vitest": "^4.1.11",
-    "zod": "^4.5.4"
-  },
-  "dependencies": {
-    "puppeteer-core": "^25.10.0"
+    "vitest": "^4.1.11"
   }
 }

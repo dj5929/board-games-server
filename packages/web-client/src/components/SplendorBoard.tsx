@@ -141,7 +141,7 @@ export const SplendorBoard = React.memo(function SplendorBoard({
             }
             const picked = selectedTokens[token] ?? 0;
             const canPickOne = canActMainTurn && count > 0;
-            const canPickTwo = canActMainTurn && count >= 4;
+            const canPickTwo = canActMainTurn && canTakeTokens(bank, { [token]: 2 });
             return (
               <div key={token} className="flex flex-col items-center gap-1">
                 <button

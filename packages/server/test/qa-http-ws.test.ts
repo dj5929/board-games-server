@@ -579,7 +579,7 @@ describe('QA: health probes, error codes, versions and WS hardening (Rules 15, 1
     expect(frames.find(f => f.type === 'ERROR' && f.code === 'INVALID_SCHEMA')).toMatchObject({ error: 'Invalid payload' });
     expect(frames.find(f => f.type === 'ERROR' && f.code === 'INVALID_MESSAGE')).toMatchObject({ error: 'Invalid message' });
     expect(frames.find(f => f.type === 'ACTION_REJECTED')).toMatchObject({
-      error: 'INVALID_ACTION',
+      error: 'Action is not valid in the current game state',
       code: 'INVALID_ACTION',
     });
   });
@@ -655,5 +655,30 @@ describe('QA: health probes, error codes, versions and WS hardening (Rules 15, 1
     p1.ws.send('x'.repeat(WS_MAX_PAYLOAD_BYTES + 1024));
     const { code } = await closed;
     expect(code).toBe(1009);
+  });
+
+  it('rejects player-submitted system timeout actions with ACTION_REJECTED (Rule 7/8)', async () => {
+    const cases: Array<{ gameType: string; action: Record<string, unknown> }> = [
+      { gameType: 'monopoly', action: { type: 'FORCE_END_TURN', playerId: 'p1' } },
+      { gameType: 'catan', action: { type: 'FORCE_END_TURN', playerId: 'p1' } },
+      { gameType: 'scotland-yard', action: { type: 'SKIP_TURN', playerId: 'p1' } },
+      { gameType: 'night-of-the-ninja', action: { type: 'FORCE_TIMEOUT_STEP', playerId: 'p1' } },
+      { gameType: 'cluedo', action: { type: 'FORCE_TIMEOUT_STEP', playerId: 'p1' } },
+      { gameType: 'ticket-to-ride', action: { type: 'FORCE_TIMEOUT_STEP', playerId: 'p1' } },
+      { gameType: 'splendor', action: { type: 'FORCE_TIMEOUT_STEP', playerId: 'p1' } },
+    ];
+    for (const { gameType, action } of cases) {
+      const body = await createRoom({ gameType });
+      const p1 = openSocket(`${baseWsUrl}/rooms/${body.roomId}/ws?playerId=${body.playerId}&token=${body.sessionToken}`);
+      await waitForOpen(p1.ws);
+      await waitUntil(() => p1.messages.length >= 1);
+      const before = JSON.stringify(roomManager.getRoom(body.roomId)?.getReproInfo().lastNActions ?? []);
+      p1.ws.send(JSON.stringify(action));
+      await waitUntil(() => p1.messages.some(m => JSON.parse(m).type === 'ACTION_REJECTED'));
+      const rejected = p1.messages.map(m => JSON.parse(m)).find(f => f.type === 'ACTION_REJECTED');
+      expect(rejected).toMatchObject({ type: 'ACTION_REJECTED', code: 'FORBIDDEN' });
+      expect(rejected.error).not.toBe('FORBIDDEN');
+      expect(JSON.stringify(roomManager.getRoom(body.roomId)?.getReproInfo().lastNActions ?? [])).toBe(before);
+    }
   });
 });

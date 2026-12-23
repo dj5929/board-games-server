@@ -75,7 +75,7 @@ describe('ScotlandYardRoom (Phase 41 rematch)', () => {
     act(() =>
       ws.simulateMessage({
         type: 'EVENTS',
-        events: [{ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'The detectives caught Mr. X on turn 20!' } }],
+        events: [{ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_CAUGHT' } }],
       })
     );
 
@@ -94,7 +94,7 @@ describe('ScotlandYardRoom (Phase 41 rematch)', () => {
     act(() =>
       ws.simulateMessage({
         type: 'EVENTS',
-        events: [{ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'The detectives caught Mr. X!' } }],
+        events: [{ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_CAUGHT' } }],
       })
     );
     expect(await screen.findByText('Detectives Win!')).toBeInTheDocument();
@@ -117,7 +117,7 @@ describe('ScotlandYardRoom (Phase 41 rematch)', () => {
     act(() =>
       ws.simulateMessage({
         type: 'EVENTS',
-        events: [{ type: 'GAME_OVER', payload: { winner: 'MR_X', reason: 'Mr. X escaped!' } }],
+        events: [{ type: 'GAME_OVER', payload: { winner: 'MR_X', reasonCode: 'MR_X_SURVIVED_24_ROUNDS' } }],
       })
     );
 

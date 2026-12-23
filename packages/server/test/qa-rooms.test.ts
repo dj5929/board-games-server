@@ -302,7 +302,7 @@ describe('QA: Room projection and connection lifecycle', () => {
     expect(room.getState()).toBe(before);
     expect(JSON.parse(p2Send.mock.calls.at(-1)![0] as string)).toEqual({
       type: 'ACTION_REJECTED',
-      error: 'INVALID_ACTION',
+      error: 'Action is not valid in the current game state',
       code: 'INVALID_ACTION',
     });
 

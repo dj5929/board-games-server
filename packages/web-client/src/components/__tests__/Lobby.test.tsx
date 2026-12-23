@@ -18,7 +18,7 @@ describe('Lobby', () => {
     vi.unstubAllGlobals();
   });
 
-  function mockFetchResponse(body: any) {
+  function mockFetchResponse(body: Record<string, unknown>) {
     if (typeof body === 'object' && body !== null && !body.rooms) {
         body.roomCode = body.roomCode || 'mock-code';
     }

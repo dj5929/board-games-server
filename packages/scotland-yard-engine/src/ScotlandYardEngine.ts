@@ -1,42 +1,11 @@
 import type { IGameEngine, IRandomProvider, Result, IStateTransition, PlayerId } from '@packages/engine-core';
 import { GAME_CONFIGS } from '@packages/engine-core';
 import { shuffleArray } from '@packages/engine-core';
-import type { ScotlandYardState, ScotlandYardAction, ScotlandYardEvent, TransportType, ScotlandYardPlayer } from './types';
+import type { ScotlandYardState, ScotlandYardAction, ScotlandYardEvent, ScotlandYardPlayer } from './types';
 import { scotlandYardGraph } from './board';
+import { isValidSingleMove } from './utils';
 
 const VALID_MOVE_TICKETS = new Set<string>(['taxi', 'bus', 'underground', 'secret']);
-
-function _isValidSingleMove(currentState: Readonly<ScotlandYardState>, player: ScotlandYardPlayer, targetNode: number, ticketType: TransportType, currentPosition: number): boolean {
-      if (!VALID_MOVE_TICKETS.has(ticketType)) return false;
-      // 1. Check if node exists and edge exists for transport
-      const node = scotlandYardGraph[currentPosition];
-      if (!node) return false;
-
-      let validDestinations = node[ticketType] || [];
-      
-      // Secret tickets can be used for any transport (including secret/boat)
-      if (ticketType === 'secret') {
-         validDestinations = [
-            ...node.taxi,
-            ...node.bus,
-            ...node.underground,
-            ...node.secret
-         ];
-      }
-
-      if (!validDestinations.includes(targetNode)) {
-        return false;
-      }
-
-      // 2. Detectives cannot move to a space occupied by another detective
-      if (player.role === 'DETECTIVE') {
-        const isOccupiedByDetective = currentState.players
-          .some(p => p.role === 'DETECTIVE' && p.position === targetNode);
-        if (isOccupiedByDetective) return false;
-      }
-
-      return true;
-}
 
 function _mrXHasValidMove(state: Readonly<ScotlandYardState>): boolean {
   const mrX = state.players.find(p => p.role === 'MR_X');
@@ -119,7 +88,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
     if (action.type === 'MOVE') {
       if (!VALID_MOVE_TICKETS.has(action.payload.ticketType)) return false;
       if (player.tickets[action.payload.ticketType] <= 0) return false;
-      return _isValidSingleMove(currentState, player, action.payload.targetNode, action.payload.ticketType, player.position);
+      return isValidSingleMove(currentState, player, action.payload.targetNode, action.payload.ticketType, player.position);
     }
 
     if (action.type === 'DOUBLE_MOVE') {
@@ -137,8 +106,8 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
       if (player.tickets[move2.ticketType] < ticket2Needed) return false;
 
       // Validate paths
-      if (!_isValidSingleMove(currentState, player, move1.targetNode, move1.ticketType, player.position)) return false;
-      if (!_isValidSingleMove(currentState, player, move2.targetNode, move2.ticketType, move1.targetNode)) return false;
+      if (!isValidSingleMove(currentState, player, move1.targetNode, move1.ticketType, player.position)) return false;
+      if (!isValidSingleMove(currentState, player, move2.targetNode, move2.ticketType, move1.targetNode)) return false;
 
       return true;
     }
@@ -199,7 +168,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
       if (allStuck) {
         nextState.status = 'FINISHED';
         nextState.winner = 'MR_X';
-        events.push({ type: 'GAME_OVER', payload: { winner: 'MR_X', reason: 'All detectives are stuck!' } });
+        events.push({ type: 'GAME_OVER', payload: { winner: 'MR_X', reasonCode: 'ALL_DETECTIVES_STUCK' } });
       } else {
         let nextPId = nextState.playerOrder[nextPlayerIndex]!;
         let p = nextState.players.find(pl => pl.id === nextPId)!;
@@ -215,7 +184,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
         if (nextPlayerIndex === 0 && !_mrXHasValidMove(nextState)) {
           nextState.status = 'FINISHED';
           nextState.winner = 'DETECTIVE';
-          events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X is trapped!' } });
+          events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_TRAPPED' } });
         } else {
           const nextPlayerId = nextState.playerOrder[nextPlayerIndex]!;
           nextState.activePlayerId = nextPlayerId;
@@ -272,7 +241,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
          if (caught) {
             nextState.status = 'FINISHED';
             nextState.winner = 'DETECTIVE';
-            events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X moved to a detective!' } });
+            events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_MOVED_TO_DETECTIVE' } });
             break; // Stop evaluating second move if caught
          }
       } else {
@@ -280,7 +249,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
          if (nextPlayer.position === mrX.position) {
             nextState.status = 'FINISHED';
             nextState.winner = 'DETECTIVE';
-            events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X was caught!' } });
+            events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_CAUGHT' } });
             break;
          }
       }
@@ -291,7 +260,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
         if (nextState.mrXLog.length >= 24) {
            nextState.status = 'FINISHED';
            nextState.winner = 'MR_X';
-           events.push({ type: 'GAME_OVER', payload: { winner: 'MR_X', reason: 'Mr. X survived 24 rounds!' } });
+           events.push({ type: 'GAME_OVER', payload: { winner: 'MR_X', reasonCode: 'MR_X_SURVIVED_24_ROUNDS' } });
         } else {
           // Next Turn Logic
           const currentPlayerIndex = nextState.playerOrder.indexOf(currentPlayerId);
@@ -319,7 +288,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
              if (allStuck) {
                  nextState.status = 'FINISHED';
                  nextState.winner = 'MR_X';
-                 events.push({ type: 'GAME_OVER', payload: { winner: 'MR_X', reason: 'All detectives are stuck!' } });
+                 events.push({ type: 'GAME_OVER', payload: { winner: 'MR_X', reasonCode: 'ALL_DETECTIVES_STUCK' } });
              } else {
                  // Find next player who can move
                  let nextPId = nextState.playerOrder[nextPlayerIndex]!;
@@ -337,7 +306,7 @@ export const ScotlandYardEngine: IGameEngine<ScotlandYardState, ScotlandYardActi
               if (nextPlayerIndex === 0 && !_mrXHasValidMove(nextState)) {
                   nextState.status = 'FINISHED';
                   nextState.winner = 'DETECTIVE';
-                  events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reason: 'Mr. X is trapped!' } });
+                  events.push({ type: 'GAME_OVER', payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_TRAPPED' } });
               } else {
                   nextState.activePlayerId = nextState.playerOrder[nextPlayerIndex]!;
               }

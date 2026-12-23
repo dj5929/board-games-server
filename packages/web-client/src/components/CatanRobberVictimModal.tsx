@@ -1,9 +1,9 @@
-import type { CatanPlayer } from '@packages/catan-engine';
+import { getResourceCount, type CatanPlayer } from '@packages/catan-engine';
 import type { PlayerId } from '@packages/engine-core';
 
 interface Props {
   victims: CatanPlayer[];
-  onSelect: (playerId: PlayerId) => void;
+  onSelect: (playerId?: PlayerId) => void;
   onCancel: () => void; // If they want to pick a different hex, they cancel this
 }
 
@@ -20,7 +20,7 @@ export function CatanRobberVictimModal({ victims, onSelect, onCancel }: Props) {
           <div className="mb-6">
             <p className="text-gray-500 mb-4">No players have resources here.</p>
             <button 
-              onClick={() => onSelect(undefined as any)}
+              onClick={() => onSelect(undefined)}
               className="w-full p-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold transition-colors"
             >
               Confirm Placement
@@ -38,7 +38,9 @@ export function CatanRobberVictimModal({ victims, onSelect, onCancel }: Props) {
                   <div className="w-4 h-4 rounded-full" style={{ backgroundColor: v.color }} />
                   <span className="font-bold text-white">{v.id}</span>
                 </div>
-                <span className="text-xs text-gray-500">({Object.values(v.resources).reduce((a, b) => a + b, 0)} cards)</span>
+                <span className="text-xs text-gray-500">
+                  ({getResourceCount(v)} cards)
+                </span>
               </button>
             ))}
           </div>

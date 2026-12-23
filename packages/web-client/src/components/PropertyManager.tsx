@@ -1,5 +1,14 @@
 import type { IMonopolyState } from '@packages/monopoly-engine';
-import { BOARD_SPACES } from '@packages/monopoly-engine';
+import {
+  BOARD_SPACES,
+  canBuyHouse,
+  canMortgageProperty,
+  canSellHouse,
+  canUnmortgageProperty,
+  getColorGroupSpaces,
+  getMortgageValue,
+  getUnmortgageCost,
+} from '@packages/monopoly-engine';
 import type { PropertyId } from '@packages/engine-core';
 
 interface Props {
@@ -20,33 +29,21 @@ export function PropertyManager({ propertyId, state, activePlayerId, isMyTurn, o
   }
 
   const pId = propertyId as PropertyId;
-  const isOwnedByMe = state.ownership[pId] === activePlayerId;
   const isMortgaged = !!state.mortgagedProperties[pId];
   const buildings = state.buildings[pId] || 0;
   
-  // Basic info
-  const mortgageValue = Math.floor((space.price || 0) / 2);
-  const unmortgageCost = Math.floor(mortgageValue * 1.1);
-
-  // Validation logic (mirrors backend Engine)
-  const groupSpaces = space.colorGroup ? BOARD_SPACES.filter(s => s.colorGroup === space.colorGroup) : [];
-  
-  // Can Mortgage? Must have 0 buildings on entire group.
+  // Presentation/affordance values come from shared engine legality helpers.
+  const mortgageValue = getMortgageValue(space);
+  const unmortgageCost = getUnmortgageCost(space);
+  const groupSpaces = getColorGroupSpaces(space);
   const groupHasBuildings = groupSpaces.some(s => (state.buildings[s.id] || 0) > 0);
-  const canMortgage = isOwnedByMe && !isMortgaged && !groupHasBuildings;
-  
-  // Can Unmortgage? Must have enough cash.
-  const canUnmortgage = isOwnedByMe && isMortgaged && activePlayer.money >= unmortgageCost;
 
-  // Monopoly validation for Houses
+  const canMortgage = canMortgageProperty(state, activePlayerId, pId);
+  const canUnmortgage = canUnmortgageProperty(state, activePlayerId, pId);
   const ownsAll = groupSpaces.length > 0 && groupSpaces.every(s => state.ownership[s.id] === activePlayerId);
   const anyMortgaged = groupSpaces.some(s => state.mortgagedProperties[s.id]);
-  
-  const minBuildings = Math.min(...groupSpaces.map(s => state.buildings[s.id] || 0));
-  const maxBuildings = Math.max(...groupSpaces.map(s => state.buildings[s.id] || 0));
-  
-  const canBuyHouse = isOwnedByMe && space.housePrice && ownsAll && !anyMortgaged && buildings < 5 && buildings <= minBuildings && activePlayer.money >= space.housePrice;
-  const canSellHouse = isOwnedByMe && space.housePrice && buildings > 0 && buildings >= maxBuildings;
+  const canBuyHouseNow = canBuyHouse(state, activePlayerId, pId);
+  const canSellHouseNow = canSellHouse(state, activePlayerId, pId);
 
   return (
     <div className="bg-gray-800 border border-gray-600 rounded-xl p-4 shadow-2xl mt-2 w-full max-w-sm animate-fade-in-up">
@@ -88,7 +85,7 @@ export function PropertyManager({ propertyId, state, activePlayerId, isMyTurn, o
           <>
             <button 
               onClick={() => onAction('BUY_HOUSE', propertyId)}
-              disabled={!isMyTurn || !canBuyHouse}
+              disabled={!isMyTurn || !canBuyHouseNow}
               className="bg-blue-900/50 hover:bg-blue-800 text-blue-200 border border-blue-700 font-bold py-2 px-3 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed text-sm flex flex-col items-center"
               title={!ownsAll ? "Must own full color group" : anyMortgaged ? "Cannot build if group has mortgages" : ""}
             >
@@ -97,7 +94,7 @@ export function PropertyManager({ propertyId, state, activePlayerId, isMyTurn, o
             </button>
             <button 
               onClick={() => onAction('SELL_HOUSE', propertyId)}
-              disabled={!isMyTurn || !canSellHouse}
+              disabled={!isMyTurn || !canSellHouseNow}
               className="bg-orange-900/50 hover:bg-orange-800 text-orange-200 border border-orange-700 font-bold py-2 px-3 rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed text-sm flex flex-col items-center"
             >
               <span>Demolish</span>

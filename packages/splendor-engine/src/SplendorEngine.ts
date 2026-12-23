@@ -293,7 +293,6 @@ function finalizeTurnOrNoble(
         type: 'NOBLE_VISITED',
         playerId: player.id,
         nobleId: noble.id,
-        nobleName: noble.name,
       });
     }
   }
@@ -952,7 +951,6 @@ export const SplendorEngine: IGameEngine<SplendorState, SplendorAction, Splendor
           type: 'NOBLE_VISITED',
           playerId: player.id,
           nobleId: noble.id,
-          nobleName: noble.name,
         });
 
         const nextState = finalizeTurnOrNoble(

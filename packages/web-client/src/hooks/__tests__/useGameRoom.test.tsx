@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { act, render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useGameRoom, type RoomFrameContext } from '../useGameRoom';
+import { useGameRoom, type RoomFrame, type RoomFrameContext } from '../useGameRoom';
 
 class MockWebSocket {
   static OPEN = 1;
@@ -35,7 +35,7 @@ class MockWebSocket {
     this.onmessage?.({ data: JSON.stringify(payload) });
   }
 
-  simulateClose(code?: number) {
+  simulateClose(code = 1006) {
     this.readyState = 3;
     this.onclose?.({ code });
   }
@@ -46,7 +46,7 @@ function Harness({
   onMessage,
 }: {
   onReconnect?: () => void;
-  onMessage?: (frame: any, ctx: RoomFrameContext) => void;
+  onMessage?: (frame: RoomFrame, ctx: RoomFrameContext) => void;
 }) {
   const [snapshot, setSnapshot] = useState<string>('none');
   const room = useGameRoom({
@@ -56,7 +56,7 @@ function Harness({
     disconnectMessage: 'Connection closed',
     onReconnect,
     onMessage: (frame, ctx) => {
-      if (frame.type === 'STATE_UPDATE') setSnapshot(frame.state.label);
+      if (frame.type === 'STATE_UPDATE') setSnapshot((frame.state as { label: string }).label);
       onMessage?.(frame, ctx);
     },
   });

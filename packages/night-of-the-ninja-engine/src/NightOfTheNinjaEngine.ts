@@ -20,6 +20,7 @@ import {
   type NinjaCard
 } from './cards';
 import type {
+  HonorTokenGainSource,
   NightOfTheNinjaAction,
   NightOfTheNinjaEvent,
   NightOfTheNinjaPlayer,
@@ -296,7 +297,7 @@ function resolveHouseReveal(
   }
 
   const rewardedSet = new Set<PlayerId>();
-  const awardToken = (pid: PlayerId, reason: string) => {
+  const awardToken = (pid: PlayerId, details: { source: HonorTokenGainSource; house?: HouseName; roundNumber?: number }) => {
     const drawn = drawHonorToken(pool, rng);
     pool = drawn.nextPool;
     players = updatePlayer(players, pid, p => ({
@@ -305,19 +306,19 @@ function resolveHouseReveal(
       honorTokenCount: p.honorTokenCount + 1
     }));
     rewardedSet.add(pid);
-    events.push({ type: 'HONOR_TOKEN_GAINED', playerId: pid, reason });
+    events.push({ type: 'HONOR_TOKEN_GAINED', playerId: pid, ...details });
   };
 
   if (winningHouse === 'LOTUS' || winningHouse === 'CRANE') {
     for (const p of players) {
       if (p.houseCard?.house === winningHouse) {
-        awardToken(p.id, `${winningHouse} House won round ${state.roundNumber}`);
+        awardToken(p.id, { source: 'WINNING_HOUSE', house: winningHouse, roundNumber: state.roundNumber });
       }
     }
   } else if (winningHouse === 'TIE') {
     for (const p of players) {
       if (p.isAlive && p.houseCard?.house !== 'RONIN') {
-        awardToken(p.id, `Total House tie in round ${state.roundNumber}`);
+        awardToken(p.id, { source: 'TIE', roundNumber: state.roundNumber });
       }
     }
   }
@@ -325,7 +326,7 @@ function resolveHouseReveal(
   const ronin = players.find(p => p.houseCard?.house === 'RONIN');
   const roninSurvived = !!ronin?.isAlive;
   if (ronin && roninSurvived) {
-    awardToken(ronin.id, `Ronin survived round ${state.roundNumber}`);
+    awardToken(ronin.id, { source: 'RONIN_SURVIVED', roundNumber: state.roundNumber });
   }
 
   const summary: RoundSummary = {
@@ -431,8 +432,8 @@ function advanceResolutionQueue(
       events.push({
         type: 'CARD_SKIPPED',
         ownerId: play.ownerId,
-        cardName: play.card.name,
-        reason: 'Owner is no longer alive'
+        cardId: play.card.id,
+        skipReason: 'OWNER_DEAD'
       });
       continue;
     }
@@ -448,8 +449,8 @@ function advanceResolutionQueue(
           events.push({
             type: 'CARD_SKIPPED',
             ownerId: owner.id,
-            cardName: play.card.name,
-            reason: 'No living targets'
+            cardId: play.card.id,
+            skipReason: 'NO_LIVING_TARGETS'
           });
           continue;
         }
@@ -489,8 +490,8 @@ function advanceResolutionQueue(
               events.push({
                 type: 'CARD_SKIPPED',
                 ownerId: owner.id,
-                cardName: play.card.name,
-                reason: 'Discard pile is empty'
+                cardId: play.card.id,
+                skipReason: 'EMPTY_DISCARD_PILE'
               });
               continue;
             }
@@ -540,8 +541,8 @@ function advanceResolutionQueue(
               events.push({
                 type: 'CARD_SKIPPED',
                 ownerId: owner.id,
-                cardName: play.card.name,
-                reason: 'No player has more Honor tokens'
+                cardId: play.card.id,
+                skipReason: 'NO_HONOR_TOKEN_LEADER'
               });
               continue;
             }
@@ -564,8 +565,8 @@ function advanceResolutionQueue(
               events.push({
                 type: 'CARD_SKIPPED',
                 ownerId: owner.id,
-                cardName: play.card.name,
-                reason: 'No living targets'
+                cardId: play.card.id,
+                skipReason: 'NO_LIVING_TARGETS'
               });
               continue;
             }
@@ -1031,7 +1032,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
                 type: 'PLAYER_KILLED',
                 playerId: target.id,
                 byPlayerId: sub.actorId,
-                cardName: sub.card.name
+                cardId: sub.card.id
               });
               return ok(
                 advanceResolutionQueue({ ...currentState, players: nextPlayers }, events, rng),
@@ -1044,7 +1045,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
                 type: 'PLAYER_TARGETED',
                 attackerId: sub.actorId,
                 targetId: target.id,
-                cardName: sub.card.name
+                cardId: sub.card.id
               });
               return ok(
                 {
@@ -1353,7 +1354,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
               type: 'PLAYER_TARGETED',
               attackerId: sub.actorId,
               targetId: sub.targetId,
-              cardName: sub.card.name
+              cardId: sub.card.id
             });
             return ok(
               {
@@ -1389,7 +1390,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
         });
         let nextPool = currentState.honorTokenPool;
 
-        events.push({ type: 'REACT_PLAYED', playerId: target.id, cardName: card.name });
+        events.push({ type: 'REACT_PLAYED', playerId: target.id, cardId: card.id });
 
         if (card.specialKind === 'MIRROR_MONK') {
           nextPlayers = updatePlayer(nextPlayers, react.attackerId, p => ({ ...p, isAlive: false }));
@@ -1397,7 +1398,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
             type: 'PLAYER_KILLED',
             playerId: react.attackerId,
             byPlayerId: target.id,
-            cardName: card.name
+            cardId: card.id
           });
         } else if (card.specialKind === 'MARTYR') {
           const drawn = drawHonorToken(nextPool, rng);
@@ -1412,12 +1413,12 @@ export const NightOfTheNinjaEngine: IGameEngine<
             type: 'PLAYER_KILLED',
             playerId: target.id,
             byPlayerId: react.attackerId,
-            cardName: react.attackCard.name
+            cardId: react.attackCard.id
           });
           events.push({
             type: 'HONOR_TOKEN_GAINED',
             playerId: target.id,
-            reason: 'Martyr sacrifice'
+            source: 'MARTYR'
           });
         }
 
@@ -1444,7 +1445,7 @@ export const NightOfTheNinjaEngine: IGameEngine<
           type: 'PLAYER_KILLED',
           playerId: react.targetId,
           byPlayerId: react.attackerId,
-          cardName: react.attackCard.name
+          cardId: react.attackCard.id
         });
         return ok(
           advanceResolutionQueue(

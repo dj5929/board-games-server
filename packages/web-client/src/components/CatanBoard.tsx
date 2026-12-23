@@ -7,7 +7,7 @@ interface Props {
   buildMode: 'SETTLEMENT' | 'ROAD' | 'CITY' | null;
   onVertexClick: (vertexId: string) => void;
   onEdgeClick: (edgeId: string) => void;
-  onHexClick?: (hexId: string) => void;
+  onHexClick?: ((hexId: string) => void) | undefined;
   children?: React.ReactNode;
 }
 
@@ -36,8 +36,8 @@ function getCoordsFromId(id: string) {
   const cached = coordsCache.get(id);
   if (cached) return cached;
   const hexes = id.split('|').map(h => {
-    const [q, r] = h.split(',').map(Number);
-    return getHexCoordinates(q, r);
+    const parts = h.split(',').map(Number);
+    return getHexCoordinates(parts[0] ?? 0, parts[1] ?? 0);
   });
   const x = hexes.reduce((sum, h) => sum + h.x, 0) / hexes.length;
   const y = hexes.reduce((sum, h) => sum + h.y, 0) / hexes.length;
@@ -46,7 +46,7 @@ function getCoordsFromId(id: string) {
   return result;
 }
 
-const HexPolygon = memo(function HexPolygon({ hex, onHexClick, isClickable }: { hex: Hex, onHexClick?: (hexId: string) => void, isClickable?: boolean }) {
+const HexPolygon = memo(function HexPolygon({ hex, onHexClick, isClickable }: { hex: Hex, onHexClick?: ((hexId: string) => void) | undefined, isClickable?: boolean | undefined }) {
   const { x, y } = getHexCoordinates(hex.q, hex.r);
   const points = Array.from({ length: 6 }).map((_, i) => {
     const angle_deg = 60 * i - 30;

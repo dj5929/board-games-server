@@ -18,6 +18,7 @@ import { SplendorEngine } from '@packages/splendor-engine';
 import type { IGameEngine, IGameState, IPlayerAction, IGameEvent } from '@packages/engine-core';
 import { GAME_CONFIGS, isGameType, createSeededRandom } from '@packages/engine-core';
 import { actionSchemaByGame, dispatchOptionsSchema } from './schemas';
+import { isSystemAction } from './gameAdapters';
 import crypto from 'node:crypto';
 
 export const ENGINES: Record<string, IGameEngine<IGameState, IPlayerAction, IGameEvent>> = {
@@ -70,7 +71,13 @@ function sendError(
   error: string,
   code: ErrorCode
 ): void {
-  socket.send(JSON.stringify({ type: 'ERROR', error, code }));
+  // Rule 11: every socket send is isolated so a closing/broken socket cannot
+  // throw outside the request handler and abort sibling work.
+  try {
+    socket.send(JSON.stringify({ type: 'ERROR', error, code }));
+  } catch {
+    // Ignore send failures on dead sockets.
+  }
 }
 
 /** Per-socket token bucket: refills `refillPerSec` tokens each second up to
@@ -302,6 +309,7 @@ export const buildApp = (logger: boolean = true, options: BuildAppOptions = {}) 
           isAlive = false;
           socket.ping();
         }, 30000);
+        pingInterval.unref?.();
 
         // Spectators may participate in chat, and only chat: game actions from a
         // spectator socket are never dispatched and would otherwise be dropped.
@@ -369,6 +377,7 @@ export const buildApp = (logger: boolean = true, options: BuildAppOptions = {}) 
         isAlive = false;
         socket.ping();
       }, 30000);
+      pingInterval.unref?.();
 
       const playerLimiter = createTokenBucket(20, 10, 10);
       socket.on('message', (message: string) => {
@@ -377,32 +386,33 @@ export const buildApp = (logger: boolean = true, options: BuildAppOptions = {}) 
           return;
         }
 
-        let parsed: any;
+        let raw: unknown;
         try {
-          parsed = JSON.parse(message.toString());
+          raw = JSON.parse(message.toString());
         } catch {
           sendError(socket, 'Invalid payload', ErrorCodes.INVALID_PAYLOAD);
           return;
         }
-        if (!parsed || typeof parsed !== 'object') {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
           sendError(socket, 'Invalid payload', ErrorCodes.INVALID_SCHEMA);
           return;
         }
+        const parsedFrame = raw as Record<string, unknown>;
 
         // Chat is not a game action: it is validated and relayed directly,
         // entirely outside the engine's action schema.
-        if (parsed.type === 'CHAT') {
-          handleChatMessage(room, playerId, 'player', socket, parsed);
+        if (parsedFrame.type === 'CHAT') {
+          handleChatMessage(room, playerId, 'player', socket, parsedFrame);
           return;
         }
         // Hot-seat owner may switch which local seat's projection is streamed
         // to the shared browser during pass-the-device handoff.
-        if (parsed.type === 'HOTSEAT_VIEWER') {
+        if (parsedFrame.type === 'HOTSEAT_VIEWER') {
           if (!room.isHotSeat || playerId !== room.ownerPlayerId) {
             sendError(socket, 'Hot-seat viewer switching is only allowed for the hot-seat owner', ErrorCodes.FORBIDDEN);
             return;
           }
-          const targetId = typeof parsed.playerId === 'string' ? parsed.playerId : null;
+          const targetId = typeof parsedFrame.playerId === 'string' ? parsedFrame.playerId : null;
           if (!room.setHotSeatViewer(targetId)) {
             sendError(socket, 'Invalid hot-seat viewer seat', ErrorCodes.INVALID_VIEWER);
           }
@@ -412,12 +422,23 @@ export const buildApp = (logger: boolean = true, options: BuildAppOptions = {}) 
         let action: unknown;
         const dispatchOptions: { expectedVersion?: number; clientSeq?: number } = {};
         try {
-          action = actionSchema.parse(parsed);
-          const envelope = dispatchOptionsSchema.parse(parsed);
+          action = actionSchema.parse(parsedFrame);
+          const envelope = dispatchOptionsSchema.parse(parsedFrame);
           if (envelope.expectedVersion !== undefined) dispatchOptions.expectedVersion = envelope.expectedVersion;
           if (envelope.clientSeq !== undefined) dispatchOptions.clientSeq = envelope.clientSeq;
         } catch {
           sendError(socket, 'Invalid payload', ErrorCodes.INVALID_SCHEMA);
+          return;
+        }
+
+        // Rule 7/8: server-only timeout/auto-step actions are never accepted
+        // from a client socket, even when the schema admits their shape.
+        if (isSystemAction(action)) {
+          room.rejectAction(
+            playerId,
+            'System timeout actions cannot be submitted by players',
+            ErrorCodes.FORBIDDEN
+          );
           return;
         }
 
@@ -524,7 +545,8 @@ export async function waitForRedisReady(options: {
     let ok = false;
     try {
       const timeout = new Promise<boolean>((resolve) => {
-        setTimeout(() => resolve(false), pingTimeoutMs);
+        const timer = setTimeout(() => resolve(false), pingTimeoutMs);
+        timer.unref?.();
       });
       ok = await Promise.race([
         Promise.resolve().then(ping).catch(() => false),
@@ -536,7 +558,8 @@ export async function waitForRedisReady(options: {
     if (ok) return true;
     if (attempt < attempts && retryDelayMs > 0) {
       await new Promise<void>((resolve) => {
-        setTimeout(resolve, retryDelayMs);
+        const timer = setTimeout(resolve, retryDelayMs);
+        timer.unref?.();
       });
     }
   }

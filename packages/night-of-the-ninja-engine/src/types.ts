@@ -147,6 +147,14 @@ export type NightOfTheNinjaAction =
   | { readonly type: 'FORCE_TIMEOUT_STEP'; readonly playerId: PlayerId }
   | { readonly type: 'RESTART_GAME'; readonly playerId: PlayerId };
 
+export type HonorTokenGainSource = 'WINNING_HOUSE' | 'TIE' | 'RONIN_SURVIVED' | 'MARTYR';
+
+export type CardSkipReason =
+  | 'OWNER_DEAD'
+  | 'NO_LIVING_TARGETS'
+  | 'EMPTY_DISCARD_PILE'
+  | 'NO_HONOR_TOKEN_LEADER';
+
 export type NightOfTheNinjaEvent =
   | { readonly type: 'ROUND_STARTED'; readonly roundNumber: number }
   | { readonly type: 'DRAFT_PASS_COMPLETED'; readonly passNumber: 1 | 2 }
@@ -154,13 +162,19 @@ export type NightOfTheNinjaEvent =
   | { readonly type: 'CARDS_REVEALED'; readonly nightStep: NightPhaseName; readonly plays: readonly QueuedNinjaPlay[] }
   | { readonly type: 'HOUSE_REVEALED'; readonly playerId: PlayerId; readonly houseCard: HouseCard }
   | { readonly type: 'HOUSES_SWAPPED' }
-  | { readonly type: 'HONOR_TOKEN_GAINED'; readonly playerId: PlayerId; readonly reason: string }
+  | {
+      readonly type: 'HONOR_TOKEN_GAINED';
+      readonly playerId: PlayerId;
+      readonly source: HonorTokenGainSource;
+      readonly house?: HouseName | undefined;
+      readonly roundNumber?: number | undefined;
+    }
   | { readonly type: 'HONOR_TOKEN_STOLEN'; readonly thiefId: PlayerId; readonly victimId: PlayerId }
   | { readonly type: 'HONOR_TOKENS_SWAPPED'; readonly playerAId: PlayerId; readonly playerBId: PlayerId }
-  | { readonly type: 'PLAYER_TARGETED'; readonly attackerId: PlayerId; readonly targetId: PlayerId; readonly cardName: string }
-  | { readonly type: 'REACT_PLAYED'; readonly playerId: PlayerId; readonly cardName: string }
-  | { readonly type: 'PLAYER_KILLED'; readonly playerId: PlayerId; readonly byPlayerId: PlayerId; readonly cardName: string }
-  | { readonly type: 'CARD_SKIPPED'; readonly ownerId: PlayerId; readonly cardName: string; readonly reason: string }
+  | { readonly type: 'PLAYER_TARGETED'; readonly attackerId: PlayerId; readonly targetId: PlayerId; readonly cardId: CardId }
+  | { readonly type: 'REACT_PLAYED'; readonly playerId: PlayerId; readonly cardId: CardId }
+  | { readonly type: 'PLAYER_KILLED'; readonly playerId: PlayerId; readonly byPlayerId: PlayerId; readonly cardId: CardId }
+  | { readonly type: 'CARD_SKIPPED'; readonly ownerId: PlayerId; readonly cardId: CardId; readonly skipReason: CardSkipReason }
   | { readonly type: 'ROUND_ENDED'; readonly summary: RoundSummary }
   | { readonly type: 'TURN_TIMED_OUT'; readonly playerId: PlayerId }
   | { readonly type: 'GAME_RESTARTED' }

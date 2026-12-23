@@ -117,16 +117,16 @@ describe('GameRoom', () => {
         type: 'EVENTS',
         events: [
           { type: 'RENT_PAID', fromPlayerId: 'p2', toPlayerId: 'p1', amount: 24 },
-          { type: 'CARD_DRAWN', playerId: 'p1', deck: 'CHANCE', text: 'Advance to GO' },
+          { type: 'CARD_DRAWN', playerId: 'p1', deck: 'CHANCE', cardId: 'chance_advance_go' },
         ],
       })
     );
 
     expect(await screen.findByText(/p2 paid \$24 rent to p1/)).toBeInTheDocument();
-    expect(screen.getByText('Advance to GO')).toBeInTheDocument();
+    expect(screen.getByText('Advance to "GO". (Collect $200)')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('OK'));
-    expect(screen.queryByText('Advance to GO')).not.toBeInTheDocument();
+    expect(screen.queryByText('Advance to "GO". (Collect $200)')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText('Event Log'));
     await waitFor(() => {

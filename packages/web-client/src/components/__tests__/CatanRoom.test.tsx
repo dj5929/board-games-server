@@ -135,6 +135,35 @@ describe('CatanRoom (Phase 41 rematch)', () => {
     expect(screen.getAllByText('Rematch started! Board reset.').length).toBeGreaterThanOrEqual(1);
   });
 
+  it('enforces the hot-seat privacy curtain and sends HOTSEAT_VIEWER before revealing the active seat', async () => {
+    const ws = renderRoom({ localPlayerIds: ['p1', 'p2'] });
+    act(() => ws.simulateMessage({
+      type: 'STATE_UPDATE',
+      state: initialState(),
+      spectatorCount: 0,
+      botSeats: [],
+      viewerPlayerId: 'p2'
+    }));
+
+    expect(screen.getByText(/Pass the Device - Private Catan View/)).toBeInTheDocument();
+    expect(screen.getByText('Hand device to p1')).toBeInTheDocument();
+    expect(screen.queryByText(/p1's Turn/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Reveal p1's Hand & Controls/ }));
+    expect(ws.sent).toContain(JSON.stringify({ type: 'HOTSEAT_VIEWER', playerId: 'p1' }));
+
+    act(() => ws.simulateMessage({
+      type: 'STATE_UPDATE',
+      state: initialState(),
+      spectatorCount: 0,
+      botSeats: [],
+      viewerPlayerId: 'p1'
+    }));
+
+    expect(screen.queryByText(/Pass the Device - Private Catan View/)).not.toBeInTheDocument();
+    expect(screen.getByText(/p1's Turn/)).toBeInTheDocument();
+    expect(screen.getByText('You are playing as')).toBeInTheDocument();
+  });
   it('hides the Play Again button for spectators', async () => {
     const ws = renderRoom({ spectatorId: 'spectator-abc123' });
     act(() => ws.simulateMessage({ type: 'STATE_UPDATE', state: winnerState() }));

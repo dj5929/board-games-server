@@ -13,3 +13,8 @@ packages/*/test/*.js.map
 packages/*/__tests__/*.js
 packages/*/__tests__/*.js.map
 
+# Local scratch/artifacts
+scratch*
+skills-lock.json
+outfile.txt
+

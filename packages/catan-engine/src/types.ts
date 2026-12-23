@@ -45,6 +45,12 @@ export interface IDevCard {
 export interface CatanPlayer {
   id: PlayerId;
   resources: Record<Exclude<ResourceType, 'DESERT'>, number>;
+  /**
+   * Total resource cards in hand. Populated by `getStateForPlayer` for
+   * opponents/spectators whose per-resource composition is hidden; for visible
+   * hands clients fall back to summing `resources`.
+   */
+  resourceCount?: number;
   victoryPoints: number;
   color: string;
   developmentCards: IDevCard[];
@@ -113,7 +119,9 @@ export type ICatanEvent = IGameEvent & (
   | { type: 'TURN_TIMED_OUT'; playerId: PlayerId; nextPlayerId: PlayerId }
   | { type: 'RESOURCES_DISCARDED'; playerId: PlayerId; amount: number }
   | { type: 'ROBBER_MOVED'; playerId: PlayerId; hexId: string }
-  | { type: 'STOLEN_RESOURCE'; thiefId: PlayerId; victimId: PlayerId; resource: Exclude<ResourceType, 'DESERT'> }
+  // Hidden-information contract: only the thief knows which resource was taken
+  // (public clients/spectators see only that a steal happened).
+  | { type: 'STOLEN_RESOURCE'; thiefId: PlayerId; victimId: PlayerId }
   | { type: 'DEV_CARD_BOUGHT'; playerId: PlayerId }
   | { type: 'DEV_CARD_PLAYED'; playerId: PlayerId; cardType: DevCardType }
   | { type: 'SETTLEMENT_BUILT'; playerId: PlayerId; vertexId: string }

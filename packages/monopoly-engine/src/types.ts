@@ -53,6 +53,16 @@ export type MonopolyAction =
   | (IPlayerAction & { type: 'PAY_DEBT' })
   | (IPlayerAction & { type: 'DECLARE_BANKRUPTCY' });
 
+export type MonopolyJailCause = 'THREE_DOUBLES' | 'GO_TO_JAIL_SPACE' | 'CARD';
+
+export type MonopolyDebtCause =
+  | 'JAIL_FINE'
+  | 'RENT'
+  | 'TAX'
+  | 'CARD'
+  | 'PROPERTY_REPAIRS'
+  | 'MORTGAGE_TRANSFER_INTEREST';
+
 export type MonopolyEvent = 
   | (IGameEvent & { type: 'DICE_ROLLED', playerId: PlayerId, dice1: number, dice2: number, position: number })
   | (IGameEvent & { type: 'TURN_ENDED', nextPlayerId: PlayerId })
@@ -60,8 +70,8 @@ export type MonopolyEvent =
   | (IGameEvent & { type: 'PROPERTY_BOUGHT', propertyId: PropertyId, playerId: PlayerId, price: number })
   | (IGameEvent & { type: 'RENT_PAID', fromPlayerId: PlayerId, toPlayerId: PlayerId, amount: number })
   | (IGameEvent & { type: 'PASSED_GO', playerId: PlayerId, amount: number })
-  | (IGameEvent & { type: 'TAX_PAID', playerId: PlayerId, amount: number, taxName: string })
-  | (IGameEvent & { type: 'WENT_TO_JAIL', playerId: PlayerId, reason: string })
+  | (IGameEvent & { type: 'TAX_PAID', playerId: PlayerId, amount: number, propertyId: PropertyId })
+  | (IGameEvent & { type: 'WENT_TO_JAIL', playerId: PlayerId, cause: MonopolyJailCause })
   | (IGameEvent & { type: 'PROPERTY_MORTGAGED', propertyId: PropertyId, playerId: PlayerId, amount: number })
   | (IGameEvent & { type: 'PROPERTY_UNMORTGAGED', propertyId: PropertyId, playerId: PlayerId, amount: number })
   | (IGameEvent & { type: 'HOUSE_BOUGHT', propertyId: PropertyId, playerId: PlayerId, amount: number })
@@ -70,9 +80,9 @@ export type MonopolyEvent =
   | (IGameEvent & { type: 'TRADE_ACCEPTED', tradeId: string })
   | (IGameEvent & { type: 'TRADE_REJECTED', tradeId: string })
   | (IGameEvent & { type: 'TRADE_CANCELLED', tradeId: string })
-  | (IGameEvent & { type: 'CARD_DRAWN', playerId: PlayerId, deck: 'CHANCE' | 'CHEST', text: string })
+  | (IGameEvent & { type: 'CARD_DRAWN', playerId: PlayerId, deck: 'CHANCE' | 'CHEST', cardId: string })
   | (IGameEvent & { type: 'JAIL_CARD_USED', playerId: PlayerId })
-  | (IGameEvent & { type: 'DEBT_INCURRED', playerId: PlayerId, amount: number, to: PlayerId | 'BANK', reason: string })
+  | (IGameEvent & { type: 'DEBT_INCURRED', playerId: PlayerId, amount: number, to: PlayerId | 'BANK', cause: MonopolyDebtCause })
   | (IGameEvent & { type: 'DEBT_CLEARED', playerId: PlayerId })
   | (IGameEvent & { type: 'BANKRUPTCY_DECLARED', playerId: PlayerId, to: PlayerId | 'BANK' })
   | (IGameEvent & { type: 'GAME_OVER', winnerId: PlayerId | null });

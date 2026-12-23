@@ -108,7 +108,7 @@ interface NinjaCardViewProps {
   card: NinjaCard;
   selected?: boolean;
   disabled?: boolean;
-  badgeText?: string;
+  badgeText?: string | undefined;
   onClick?: () => void;
 }
 

@@ -4,7 +4,13 @@ class SoundEngineImpl {
 
   private getContext(): AudioContext {
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const AudioContextCtor =
+        window.AudioContext ??
+        (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioContextCtor) {
+        throw new Error('Web Audio API is unavailable');
+      }
+      this.ctx = new AudioContextCtor();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();

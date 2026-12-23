@@ -63,6 +63,35 @@ export function createChatMessage(
   };
 }
 
+/** Persisted room snapshot shape (Rule 16). Legacy snapshots may omit fields
+ *  added later; `migrateRoomSnapshot` fills defaults before rehydration. */
+export interface IRoomSnapshot {
+  schemaVersion?: number;
+  id: string;
+  gameType: string;
+  state: IGameState;
+  sessionTokens?: Array<[string, string]>;
+  tokenIssuedAt?: Array<[string, number]>;
+  disconnectedAt?: Array<[string, number]>;
+  botSeats?: string[];
+  isHotSeat?: boolean;
+  ownerPlayerId?: string | null;
+  turnTimeLimitMs?: number;
+  isPublic?: boolean;
+  roomCode?: string;
+  initialSeed?: number | null;
+  turnStartedAt?: number;
+  lastActivity?: number;
+  stateVersion?: number;
+  reproActions?: IPlayerAction[];
+  lastClientSeq?: Array<[string, number]>;
+}
+
+export type IRoomSnapshotData<S extends IGameState = IGameState> = Omit<
+  IRoomSnapshot,
+  'state' | 'id' | 'gameType'
+> & { state: S };
+
 export interface IClientConnection {
   send(data: string): void;
   close?(): void;
@@ -320,12 +349,12 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
   }
 
   // Restore state from Redis (used by RoomManager)
-  public loadState(data: any) {
+  public loadState(data: IRoomSnapshotData<S>) {
     this.state = data.state;
     this.sessionTokens = new Map(data.sessionTokens);
     this.tokenIssuedAt = new Map(data.tokenIssuedAt || []);
     this.disconnectedAt = new Map(data.disconnectedAt || []);
-    this.lastActivity = data.lastActivity;
+    this.lastActivity = data.lastActivity ?? Date.now();
     this.turnStartedAt = data.turnStartedAt ?? this.turnStartedAt;
     // `isHotSeat`/`ownerPlayerId` are `readonly` fields set by the constructor,
     // so restore them via the optional snapshot-backed constructor values
@@ -342,9 +371,9 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     if (typeof data.initialSeed === 'number') {
       this.initialSeed = data.initialSeed;
     }
-    this.reproActions = Array.isArray(data.reproActions)
+    this.reproActions = (Array.isArray(data.reproActions)
       ? data.reproActions.slice(-MAX_REPRO_ACTIONS)
-      : [];
+      : []) as A[];
     this.lastClientSeq = new Map(Array.isArray(data.lastClientSeq) ? data.lastClientSeq : []);
   }
 
@@ -575,7 +604,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
 
     if (!this.engine.isValidAction(this.state, action)) {
-      this.sendRejected(action.playerId, ErrorCodes.INVALID_ACTION, ErrorCodes.INVALID_ACTION);
+      this.sendRejected(action.playerId, 'Action is not valid in the current game state', ErrorCodes.INVALID_ACTION);
       return;
     }
     const result = this.engine.reduce(this.state, action, this.rng);
@@ -595,7 +624,7 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     this.turnStartedAt = Date.now();
     this.saveState();
     if (result.data.events.length > 0) {
-      this.broadcastState(false, result.data.events);
+      this.broadcastState(false);
       this.broadcastEvents(result.data.events);
     } else {
       this.broadcastState(true);
@@ -660,6 +689,12 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     }
   }
 
+  /** Reject a client-originated action without running it through the engine
+   *  (e.g. system-only timeout actions submitted over WebSocket). */
+  public rejectAction(playerId: string, error: string, code: ErrorCode = ErrorCodes.INVALID_ACTION) {
+    this.sendRejected(playerId, error, code);
+  }
+
   /** Serialize a STATE_UPDATE message for one recipient. `stateForConn` is the
    *  per-player projection (or the raw state when an engine has no hidden info),
    *  and `spectatorCount` reports the live observer tally on this instance. */
@@ -696,22 +731,15 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       return;
     }
 
-    const needsSpectatorState =
-      this.spectatorConnections.size > 0 ||
-      Boolean(this.engine.hasSharedProjection) ||
-      this.gameType === 'scotland-yard';
-
-    const spectatorState = needsSpectatorState
-      ? this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID))
-      : null;
-    const spectatorPayload = spectatorState
-      ? this.stateMessage(spectatorState, timer, SPECTATOR_PLAYER_ID)
-      : null;
+    // Always compute the spectator projection so engines whose per-player
+    // projection collapses to the same public view can share one payload.
+    const spectatorState = this.engine.getStateForPlayer!(this.state, playerId(SPECTATOR_PLAYER_ID));
+    const spectatorPayload = this.stateMessage(spectatorState, timer, SPECTATOR_PLAYER_ID);
 
     // Engines with a shared projection (e.g. Monopoly masked decks) or states
-    // where the spectator projection equals the raw state (e.g. Scotland Yard
-    // reveal/finished turns) produce the same frame for every recipient.
-    if (spectatorPayload && (this.engine.hasSharedProjection || spectatorState === this.state)) {
+    // where the spectator projection equals the raw state (e.g. finished-game
+    // reveals) produce the same frame for every recipient.
+    if (this.engine.hasSharedProjection || spectatorState === this.state) {
       for (const conn of this.connections.values()) {
         this.safeSend(conn, spectatorPayload);
       }
@@ -724,29 +752,27 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
     for (const [pid, conn] of this.connections.entries()) {
       const viewerId = this.effectiveViewerId(pid);
       const stateForPlayer = this.engine.getStateForPlayer!(this.state, playerId(viewerId));
-      if (spectatorPayload && stateForPlayer === spectatorState && viewerId === SPECTATOR_PLAYER_ID) {
+      if (stateForPlayer === spectatorState && viewerId === SPECTATOR_PLAYER_ID) {
         this.safeSend(conn, spectatorPayload);
       } else {
         this.safeSend(conn, this.stateMessage(stateForPlayer, timer, viewerId));
       }
     }
-    if (spectatorPayload) {
-      for (const conn of this.spectatorConnections.values()) {
-        this.safeSend(conn, spectatorPayload);
-      }
+    for (const conn of this.spectatorConnections.values()) {
+      this.safeSend(conn, spectatorPayload);
     }
   }
 
-  private broadcastState(
-    publishToPubSub = true,
-    events: E[] = []
-  ): void {
+  /** Broadcast the projected state to local connections. `publishToPubSub`
+   *  publishes the raw authoritative state for other instances; event-producing
+   *  transitions suppress this here and publish state+events together via
+   *  `broadcastEvents()` instead. */
+  private broadcastState(publishToPubSub = true): void {
     const timer = this.timerMeta();
     this.deliverStateToConnections(timer);
 
     if (publishToPubSub && this.pubsub) {
-      const pubPayload: any = { state: this.state, timer, stateVersion: this.stateVersion };
-      if (events.length > 0) pubPayload.events = events;
+      const pubPayload: RoomBroadcastMessage = { state: this.state, timer, stateVersion: this.stateVersion };
       this.pubsub.publish(this.id, pubPayload);
     }
   }
@@ -771,7 +797,13 @@ export class Room<S extends IGameState, A extends IPlayerAction, E extends IGame
       this.safeSend(conn, payload);
     }
     if (this.pubsub) {
-      this.pubsub.publish(this.id, { state: this.state, events, timer: this.timerMeta(), stateVersion: this.stateVersion });
+      const pubPayload: RoomBroadcastMessage = {
+        state: this.state,
+        events,
+        timer: this.timerMeta(),
+        stateVersion: this.stateVersion,
+      };
+      this.pubsub.publish(this.id, pubPayload);
     }
   }
 

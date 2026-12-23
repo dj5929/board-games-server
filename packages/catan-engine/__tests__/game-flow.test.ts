@@ -415,7 +415,9 @@ describe('CatanEngine - Development Cards', () => {
     expect(next.board.hexes.find((h: any) => h.id === targetHex.id)!.hasRobber).toBe(true);
     expect(next.players[1]!.resources.WOOD).toBe(0);
     expect(next.players[0]!.resources.WOOD).toBe(1);
-    expect(res.data.events.some(e => e.type === 'STOLEN_RESOURCE' && e.resource === 'WOOD')).toBe(true);
+    const stolenEvent = res.data.events.find(e => e.type === 'STOLEN_RESOURCE');
+    expect(stolenEvent).toEqual({ type: 'STOLEN_RESOURCE', thiefId: p1, victimId: p2 });
+    expect('resource' in (stolenEvent ?? {})).toBe(false);
   });
 
   it('plays a Monopoly card and takes all matching resources from other players', () => {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ICatanState, IDevCard } from '@packages/catan-engine';
+import { canBuyDevCard, type ICatanState, type IDevCard, type TradeableResource } from '@packages/catan-engine';
 import type { PlayerId } from '@packages/engine-core';
 
 interface Props {
@@ -7,23 +7,23 @@ interface Props {
   playerId: PlayerId;
   onBuyCard: () => void;
   onPlayKnight: () => void; // We'll just initiate the robber placement phase in the parent
-  onPlayYearOfPlenty: (res1: any, res2: any) => void;
-  onPlayMonopoly: (res: any) => void;
+  onPlayYearOfPlenty: (res1: TradeableResource, res2: TradeableResource) => void;
+  onPlayMonopoly: (res: TradeableResource) => void;
   onPlayRoadBuilding: () => void;
   onClose: () => void;
 }
 
 export function CatanDevCardManager({ state, playerId, onBuyCard, onPlayKnight, onPlayYearOfPlenty, onPlayMonopoly, onPlayRoadBuilding, onClose }: Props) {
   const [activeCard, setActiveCard] = useState<IDevCard | null>(null);
-  const [yopRes1, setYopRes1] = useState<any>('WOOD');
-  const [yopRes2, setYopRes2] = useState<any>('WOOD');
-  const [monopolyRes, setMonopolyRes] = useState<any>('WOOD');
+  const [yopRes1, setYopRes1] = useState<TradeableResource>('WOOD');
+  const [yopRes2, setYopRes2] = useState<TradeableResource>('WOOD');
+  const [monopolyRes, setMonopolyRes] = useState<TradeableResource>('WOOD');
 
   const me = state.players.find(p => p.id === playerId);
   if (!me) return null;
 
   const isMyTurn = state.activePlayerId === playerId;
-  const canBuy = me.resources.ORE >= 1 && me.resources.WHEAT >= 1 && me.resources.SHEEP >= 1 && state.devCardDeck.length > 0;
+  const canBuy = canBuyDevCard(state, playerId);
 
   const handlePlayCard = (card: IDevCard) => {
     if (card.boughtThisTurn) return;
@@ -110,11 +110,11 @@ export function CatanDevCardManager({ state, playerId, onBuyCard, onPlayKnight, 
               <div className="space-y-4 mb-6">
                 <p className="text-gray-300 text-sm">Take any 2 resources from the bank.</p>
                 <div className="flex gap-4">
-                  <select value={yopRes1} onChange={e => setYopRes1(e.target.value)} className="bg-gray-800 text-white p-2 rounded-lg flex-1">
+                  <select value={yopRes1} onChange={e => setYopRes1(e.target.value as TradeableResource)} className="bg-gray-800 text-white p-2 rounded-lg flex-1">
                     <option value="WOOD">Wood</option><option value="BRICK">Brick</option>
                     <option value="SHEEP">Sheep</option><option value="WHEAT">Wheat</option><option value="ORE">Ore</option>
                   </select>
-                  <select value={yopRes2} onChange={e => setYopRes2(e.target.value)} className="bg-gray-800 text-white p-2 rounded-lg flex-1">
+                  <select value={yopRes2} onChange={e => setYopRes2(e.target.value as TradeableResource)} className="bg-gray-800 text-white p-2 rounded-lg flex-1">
                     <option value="WOOD">Wood</option><option value="BRICK">Brick</option>
                     <option value="SHEEP">Sheep</option><option value="WHEAT">Wheat</option><option value="ORE">Ore</option>
                   </select>
@@ -125,7 +125,7 @@ export function CatanDevCardManager({ state, playerId, onBuyCard, onPlayKnight, 
             {activeCard.type === 'MONOPOLY' && (
               <div className="space-y-4 mb-6">
                 <p className="text-gray-300 text-sm">When you play this card, announce 1 type of resource. All other players must give you all of their resources of that type.</p>
-                <select value={monopolyRes} onChange={e => setMonopolyRes(e.target.value)} className="bg-gray-800 text-white p-2 rounded-lg w-full">
+                <select value={monopolyRes} onChange={e => setMonopolyRes(e.target.value as TradeableResource)} className="bg-gray-800 text-white p-2 rounded-lg w-full">
                   <option value="WOOD">Wood</option><option value="BRICK">Brick</option>
                   <option value="SHEEP">Sheep</option><option value="WHEAT">Wheat</option><option value="ORE">Ore</option>
                 </select>

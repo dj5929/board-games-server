@@ -1,20 +1,35 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
-import type { ScotlandYardState, TransportType, PlayerRole } from '@packages/scotland-yard-engine';
+import type { GameOverReasonCode, ScotlandYardEvent, ScotlandYardState, TransportType, PlayerRole } from '@packages/scotland-yard-engine';
 import { getReachableMoveOptions } from '../utils/scotlandYardMoves';
 import { ScotlandYardBoard } from './ScotlandYardBoard';
 import { SoundEngine } from '../utils/SoundEngine';
 import { TurnTimer } from './TurnTimer';
 import { RoomInvite } from './RoomInvite';
 import { RoomShell } from './RoomShell';
-import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
+import { useGameRoom, type RoomFrame, type RoomFrameContext } from '../hooks/useGameRoom';
 
 interface Props {
   roomId: string;
   localPlayerIds: string[];
   sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
+  spectatorId?: string | undefined;
+  roomCode?: string | undefined;
   onLeave: () => void;
+}
+
+function formatGameOverReason(reasonCode: GameOverReasonCode): string {
+  switch (reasonCode) {
+    case 'ALL_DETECTIVES_STUCK':
+      return 'All detectives are stuck!';
+    case 'MR_X_TRAPPED':
+      return 'Mr. X is trapped!';
+    case 'MR_X_MOVED_TO_DETECTIVE':
+      return 'Mr. X moved to a detective!';
+    case 'MR_X_CAUGHT':
+      return 'Mr. X was caught!';
+    case 'MR_X_SURVIVED_24_ROUNDS':
+      return 'Mr. X survived 24 rounds!';
+  }
 }
 
 export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectatorId, roomCode, onLeave }: Props) {
@@ -23,13 +38,13 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
   const [pendingDoubleMove, setPendingDoubleMove] = useState<{ targetNode: number, ticketType: TransportType } | null>(null);
   const [isDoubleMoveActive, setIsDoubleMoveActive] = useState(false);
   const [selectedTicket, setSelectedTicket] = useState<TransportType | 'auto'>('auto');
-  const [gameOver, setGameOver] = useState<{ winner: PlayerRole; reason: string } | null>(null);
+  const [gameOver, setGameOver] = useState<{ winner: PlayerRole; reason: string; reasonCode?: GameOverReasonCode } | null>(null);
   const [skipNotice, setSkipNotice] = useState('');
   const [mrXTurnRevealed, setMrXTurnRevealed] = useState(false);
   const isSpectator = !!spectatorId;
   const turnKeyRef = useRef('');
 
-  function handleFrame(data: any, ctx: RoomFrameContext) {
+  function handleFrame(data: RoomFrame, ctx: RoomFrameContext) {
     if (data.type === 'STATE_UPDATE') {
       const nextState = data.state as ScotlandYardState;
       const nextTurnKey = `${nextState.currentTurn}:${nextState.activePlayerId}`;
@@ -42,14 +57,18 @@ export function ScotlandYardRoom({ roomId, localPlayerIds, sessionToken, spectat
       ctx.addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
     } else if (data.type === 'EVENTS') {
       // Handle events like GAME_OVER, PLAYER_MOVED, etc.
-      for (const ev of data.events) {
+      for (const ev of (data.events ?? []) as ScotlandYardEvent[]) {
         if (ev.type === 'PLAYER_MOVED') {
           SoundEngine.playTransitSound(ev.payload.ticketType);
         } else if (ev.type === 'TURN_SKIPPED') {
           setSkipNotice(`${ev.payload.playerId} ran out of time. Turn passed to ${ev.payload.nextPlayerId}.`);
           window.setTimeout(() => setSkipNotice(''), 4000);
         } else if (ev.type === 'GAME_OVER') {
-          setGameOver({ winner: ev.payload.winner, reason: ev.payload.reason });
+          setGameOver({
+            winner: ev.payload.winner,
+            reason: formatGameOverReason(ev.payload.reasonCode),
+            reasonCode: ev.payload.reasonCode,
+          });
           if (ev.payload.winner === 'DETECTIVE') {
             SoundEngine.playSiren();
           } else {

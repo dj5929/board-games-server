@@ -20,7 +20,7 @@ export function buildRoomWsUrl(options: {
   roomId: string;
   localPlayerIds: readonly string[];
   sessionToken: string;
-  spectatorId?: string;
+  spectatorId?: string | undefined;
 }): string {
   const query = options.spectatorId
     ? `spectatorId=${encodeURIComponent(options.spectatorId)}&token=${encodeURIComponent(options.sessionToken)}`
@@ -39,6 +39,23 @@ function eventLogId(): string {
   return `${Date.now()}-${Math.random()}`;
 }
 
+/** Wire frame received from the room WebSocket. Game-specific payloads are
+ *  narrowed by each room container after checking the frame type. */
+export interface RoomFrame {
+  type: string;
+  state?: unknown;
+  events?: unknown;
+  timer?: TurnTimerMeta | undefined;
+  spectatorCount?: number;
+  botSeats?: string[];
+  viewerPlayerId?: string | null;
+  error?: string;
+  code?: string;
+  messages?: ChatMessage[];
+  message?: ChatMessage;
+  [key: string]: unknown;
+}
+
 export interface RoomFrameContext {
   addToast: (msg: string) => void;
   appendEventLog: (msg: string) => void;
@@ -49,13 +66,13 @@ export interface UseGameRoomOptions {
   roomId: string;
   localPlayerIds: string[];
   sessionToken: string;
-  spectatorId?: string;
+  spectatorId?: string | undefined;
   /** Called for every frame not owned by the shared chat/metadata layer. */
-  onMessage: (frame: any, context: RoomFrameContext) => void;
+  onMessage: (frame: RoomFrame, context: RoomFrameContext) => void;
   /** Called after a dropped socket reconnects; clear transient local action locks here. */
-  onReconnect?: () => void;
+  onReconnect?: (() => void) | undefined;
   /** Terminal message shown when the connection cannot be recovered. */
-  disconnectMessage?: string;
+  disconnectMessage?: string | undefined;
 }
 
 /**
@@ -171,13 +188,15 @@ export function useGameRoom({
 
       ws.onmessage = (event) => {
         if (!isActive || ws !== currentWs) return;
-        let frame: any;
+        let parsed: unknown;
         try {
-          frame = JSON.parse(event.data);
+          parsed = JSON.parse(String(event.data));
         } catch {
           return;
         }
-        if (!frame || typeof frame !== 'object') return;
+        if (!parsed || typeof parsed !== 'object') return;
+        const frame = parsed as RoomFrame;
+        if (typeof frame.type !== 'string') return;
         if (frame.type === 'STATE_UPDATE') {
           setTurnTimer(frame.timer);
           setSpectatorCount(frame.spectatorCount ?? 0);
@@ -187,8 +206,11 @@ export function useGameRoom({
           onMessageRef.current(frame, frameContextRef.current);
         } else if (frame.type === 'CHAT_HISTORY') {
           setChatMessages(Array.isArray(frame.messages) ? frame.messages : []);
-        } else if (frame.type === 'CHAT_MESSAGE' && frame.message) {
-          setChatMessages(prev => [...prev, frame.message]);
+        } else if (frame.type === 'CHAT_MESSAGE') {
+          const chatMessage = frame.message;
+          if (chatMessage) {
+            setChatMessages(prev => [...prev, chatMessage]);
+          }
         } else {
           onMessageRef.current(frame, frameContextRef.current);
         }

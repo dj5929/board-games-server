@@ -123,7 +123,11 @@ describe('Bot gameplay', () => {
     expect(Object.values(state.board.vertices).filter((v: any) => v.owner).length).toBe(6);
     expect(Object.values(state.board.edges).filter((e: any) => e.owner).length).toBe(6);
     for (const p of state.players) {
-      expect(p.resources).toEqual({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
+      // Official Catan rule: each round-2 initial settlement grants one
+      // resource per adjacent non-desert hex (1-3 cards).
+      const totalResources = Object.values(p.resources as Record<string, number>).reduce((a, b) => a + b, 0);
+      expect(totalResources).toBeGreaterThanOrEqual(1);
+      expect(totalResources).toBeLessThanOrEqual(3);
     }
 
     // First MAIN_TURN: p3 rolls (deterministic total 4), then eventually ends its

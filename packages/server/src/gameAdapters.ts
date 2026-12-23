@@ -12,6 +12,26 @@ export interface GenericRoomState extends IGameState {
   pendingPlayers?: readonly string[];
 }
 
+/** Action types that the server's timers/forfeit logic may dispatch on a
+ *  player's behalf. They are rejected when submitted by an inbound client
+ *  socket (Rule 7/8 server authority); internal callers (bot controller,
+ *  timeout timer, disconnect forfeit) dispatch them directly. */
+export const SYSTEM_ACTION_TYPES: ReadonlySet<string> = new Set([
+  'FORCE_END_TURN',
+  'FORCE_SUBPHASE_STEP',
+  'FORCE_TIMEOUT_STEP',
+  'SKIP_TURN',
+]);
+
+export function isSystemAction(action: unknown): boolean {
+  return Boolean(
+    action &&
+    typeof action === 'object' &&
+    typeof (action as { type?: unknown }).type === 'string' &&
+    SYSTEM_ACTION_TYPES.has((action as { type: string }).type)
+  );
+}
+
 export interface TimeoutStepTarget {
   playerId: string;
   action: IPlayerAction;

@@ -893,11 +893,11 @@ describe('Night of the Ninja WebSocket integration', () => {
     expect(JSON.parse(owner.messages[2]!).type).toBe('ERROR');
 
     // Bot seat action impersonation must fall back to owner p1 and fail validation
-    const rawState = roomManager.getRoom(hotRoom.roomId)!.getState() as { players: Array<{ id: string; hand: Array<{ id: string }> }>; pendingPlayers: string[] };
+    const rawState = roomManager.getRoom(hotRoom.roomId)!.getState() as unknown as { players: Array<{ id: string; hand: Array<{ id: string }> }>; pendingPlayers: string[] };
     const botCardId = rawState.players.find(p => p.id === 'p4')!.hand[0]!.id;
     owner.ws.send(JSON.stringify({ type: 'DRAFT_PICK', playerId: 'p4', cardId: botCardId }));
     await waitUntil(() => owner.messages.some(m => JSON.parse(m).type === 'ACTION_REJECTED'));
-    const afterState = roomManager.getRoom(hotRoom.roomId)!.getState() as { pendingPlayers: string[] };
+    const afterState = roomManager.getRoom(hotRoom.roomId)!.getState() as unknown as { pendingPlayers: string[] };
     expect(afterState.pendingPlayers).toContain('p4');
 
     // Online room must reject HOTSEAT_VIEWER

@@ -142,9 +142,9 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
       if (data.playerId) {
         onJoinRoom(data.roomId ?? targetId, [data.playerId], data.gameType || 'monopoly', data.sessionToken, data.roomCode);
       }
-    } catch (e: any) {
+    } catch (e) {
       console.error(e);
-      setErrorMessage(e.message || 'Failed to join room');
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to join room');
     }
     setIsLoading(false);
   };
@@ -160,9 +160,9 @@ export function Lobby({ onJoinRoom, onSpectate }: Props) {
       if (data.spectatorId) {
         onSpectate(data.roomId, data.gameType || 'monopoly', data.spectatorId, data.token, data.roomCode);
       }
-    } catch (e: any) {
+    } catch (e) {
       console.error(e);
-      setErrorMessage(e.message || 'Failed to watch room');
+      setErrorMessage(e instanceof Error ? e.message : 'Failed to watch room');
     }
     setIsSpectating(false);
   };

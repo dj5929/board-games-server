@@ -1,20 +1,22 @@
 name: Deploy to VPS
 
-# Trigger a redeploy to the production VPS on every push to main (and manually via
-# "Run workflow"). Assumes the VPS has been bootstrapped once with Docker + Compose
-# and the compose stack (see README "Production Deployment").
+# Trigger a redeploy to the production VPS only after the main-branch CI
+# workflow succeeds (or manually via "Run workflow"). This gates deploy on
+# typecheck, lint, tests, and production builds passing.
 on:
-  push:
-    branches: [ "main" ]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["main"]
   workflow_dispatch:
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    # NOTE: ci.yml and this workflow both trigger on push and run concurrently.
-    # If you want deploy to be strictly gated on CI passing, enable GitHub branch
-    # protection ("Require status checks to pass") on `main` for the CI workflow,
-    # so a failing push never merges in the first place.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
     # Use a concurrency guard so only one deploy runs at a time.
     concurrency:
       group: prod-deploy

@@ -3,6 +3,13 @@ import { shuffleArray, GAME_CONFIGS } from '@packages/engine-core';
 import type { IMonopolyState, MonopolyAction, MonopolyEvent, IMonopolyPlayer } from './types';
 import { BOARD_SPACES, BOARD_SPACES_MAP } from './board';
 import { CHANCE_CARDS, COMMUNITY_CHEST_CARDS } from './cards';
+import {
+  canBuyHouse,
+  canBuyPropertyOnCurrentSpace,
+  canMortgageProperty,
+  canSellHouse,
+  canUnmortgageProperty,
+} from './rules';
 
 
 
@@ -235,7 +242,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
             if (currentPlayer.jailTurns === 3) {
               if (currentPlayer.money < 50) {
                 currentPlayer.debt = { amount: 50, to: 'BANK', reason: 'Jail Fine' };
-                events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: 50, to: 'BANK', reason: 'Jail Fine' });
+                events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: 50, to: 'BANK', cause: 'JAIL_FINE' });
               } else {
                 currentPlayer.money -= 50;
                 nextState.bankMoney += 50;
@@ -258,7 +265,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
               currentPlayer.hasRolled = true;
               currentPlayer.doublesCount = 0;
               events.push({ type: 'DICE_ROLLED', playerId: currentPlayer.id, dice1, dice2, position: currentPlayer.position });
-              events.push({ type: 'WENT_TO_JAIL', playerId: currentPlayer.id, reason: 'Speeding (3 Doubles)' });
+              events.push({ type: 'WENT_TO_JAIL', playerId: currentPlayer.id, cause: 'THREE_DOUBLES' });
               break; // Stop movement and rent logic if sent to jail
             } else {
               currentPlayer.hasRolled = false; // Grants another roll and prevents ending turn
@@ -318,7 +325,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
                 
                 if (currentPlayer.money < rent) {
                   currentPlayer.debt = { amount: rent, to: ownerId, reason: 'Rent' };
-                  events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: rent, to: ownerId, reason: 'Rent' });
+                  events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: rent, to: ownerId, cause: 'RENT' });
                 } else {
                   currentPlayer.money -= rent;
                   owner.money += rent;
@@ -330,18 +337,18 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
             const amount = landedSpace!.id === 'tax1' ? 200 : 100;
             if (currentPlayer.money < amount) {
               currentPlayer.debt = { amount, to: 'BANK', reason: landedSpace!.name };
-              events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount, to: 'BANK', reason: landedSpace!.name });
+              events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount, to: 'BANK', cause: 'TAX' });
             } else {
               currentPlayer.money -= amount;
               nextState.bankMoney += amount;
-              events.push({ type: 'TAX_PAID', playerId: currentPlayer.id, amount, taxName: landedSpace!.name });
+              events.push({ type: 'TAX_PAID', playerId: currentPlayer.id, amount, propertyId: landedSpace!.id });
             }
           } else if (landedSpace!.type === 'GO_TO_JAIL') {
             currentPlayer.inJail = true;
             currentPlayer.position = 10;
             currentPlayer.hasRolled = true;
             currentPlayer.doublesCount = 0;
-            events.push({ type: 'WENT_TO_JAIL', playerId: currentPlayer.id, reason: 'Landed on Go To Jail' });
+            events.push({ type: 'WENT_TO_JAIL', playerId: currentPlayer.id, cause: 'GO_TO_JAIL_SPACE' });
           } else if (landedSpace!.type === 'CHANCE' || landedSpace!.type === 'CHEST') {
             const isChance = landedSpace!.type === 'CHANCE';
             const deck = isChance ? nextState.chanceDeck : nextState.chestDeck;
@@ -349,7 +356,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
             const cardDef = isChance ? CHANCE_CARDS.find(c => c.id === cardId) : COMMUNITY_CHEST_CARDS.find(c => c.id === cardId);
             
             if (cardId && cardDef) {
-              events.push({ type: 'CARD_DRAWN', playerId: currentPlayer.id, deck: isChance ? 'CHANCE' : 'CHEST', text: cardDef.text });
+              events.push({ type: 'CARD_DRAWN', playerId: currentPlayer.id, deck: isChance ? 'CHANCE' : 'CHEST', cardId });
               
               if (cardDef.action === 'GET_OUT_OF_JAIL_FREE') {
                 currentPlayer.getOutOfJailFreeCards.push(cardId);
@@ -408,7 +415,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
                 case 'PAY_MONEY': {
                   if (currentPlayer.money < cardDef.value!) {
                     currentPlayer.debt = { amount: cardDef.value!, to: 'BANK', reason: 'Chance/Chest Card' };
-                    events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: cardDef.value!, to: 'BANK', reason: 'Chance/Chest Card' });
+                    events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: cardDef.value!, to: 'BANK', cause: 'CARD' });
                   } else {
                     currentPlayer.money -= cardDef.value!;
                     nextState.bankMoney += cardDef.value!;
@@ -425,7 +432,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
                         collected += amount;
                       } else {
                         p.debt = { amount, to: currentPlayer.id, reason: 'Collect from Players card' };
-                        events.push({ type: 'DEBT_INCURRED', playerId: p.id, amount, to: currentPlayer.id, reason: 'Collect from Players card' });
+                        events.push({ type: 'DEBT_INCURRED', playerId: p.id, amount, to: currentPlayer.id, cause: 'CARD' });
                       }
                     }
                   });
@@ -440,7 +447,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
                     // Compromise: Since `debt` only supports a single creditor, we assign the full debt to the BANK.
                     // This ensures the player must raise the full penalty amount or go bankrupt.
                     currentPlayer.debt = { amount: totalOwed, to: 'BANK', reason: 'Chance/Chest Card (Pay Players)' };
-                    events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: totalOwed, to: 'BANK', reason: 'Chance/Chest Card (Pay Players)' });
+                    events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: totalOwed, to: 'BANK', cause: 'CARD' });
                   } else {
                     let paid = 0;
                     activeOtherPlayers.forEach((p: IMonopolyPlayer) => {
@@ -464,7 +471,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
                   const cost = (houseCount * cardDef.houseCost!) + (hotelCount * cardDef.hotelCost!);
                   if (currentPlayer.money < cost) {
                     currentPlayer.debt = { amount: cost, to: 'BANK', reason: 'Property Repairs' };
-                    events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: cost, to: 'BANK', reason: 'Property Repairs' });
+                    events.push({ type: 'DEBT_INCURRED', playerId: currentPlayer.id, amount: cost, to: 'BANK', cause: 'PROPERTY_REPAIRS' });
                   } else {
                     currentPlayer.money -= cost;
                     nextState.bankMoney += cost;
@@ -476,7 +483,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
                   currentPlayer.position = 10;
                   currentPlayer.hasRolled = true;
                   currentPlayer.doublesCount = 0;
-                  events.push({ type: 'WENT_TO_JAIL', playerId: currentPlayer.id, reason: 'Chance/Chest Card' });
+                  events.push({ type: 'WENT_TO_JAIL', playerId: currentPlayer.id, cause: 'CARD' });
                   break;
                 }
               }
@@ -861,7 +868,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
               playerId: creditor.id,
               amount: creditorMortgageInterest,
               to: 'BANK',
-              reason: 'Mortgage Transfer Interest'
+              cause: 'MORTGAGE_TRANSFER_INTEREST'
             });
           }
         }
@@ -949,49 +956,16 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
       return currentPlayer.inJail && !currentPlayer.hasRolled && currentPlayer.getOutOfJailFreeCards.length > 0;
     }
     if (action.type === 'MORTGAGE_PROPERTY') {
-      const space = BOARD_SPACES_MAP.get(action.propertyId);
-      if (!space || currentState.ownership[action.propertyId] !== currentPlayer.id || currentState.mortgagedProperties[action.propertyId]) {
-        return false;
-      }
-      if (space!.colorGroup) {
-        const groupSpaces = BOARD_SPACES.filter(s => s.colorGroup === space!.colorGroup);
-        const hasBuildings = groupSpaces.some(s => (currentState.buildings[s.id] || 0) > 0);
-        if (hasBuildings) return false;
-      }
-      return true;
+      return canMortgageProperty(currentState, currentPlayer.id, action.propertyId);
     }
     if (action.type === 'UNMORTGAGE_PROPERTY') {
-      const space = BOARD_SPACES_MAP.get(action.propertyId);
-      const cost = Math.floor((space?.price || 0) / 2 * 1.1);
-      return currentState.ownership[action.propertyId] === currentPlayer.id && !!currentState.mortgagedProperties[action.propertyId] && currentPlayer.money >= cost;
+      return canUnmortgageProperty(currentState, currentPlayer.id, action.propertyId);
     }
-    if (action.type === 'BUY_HOUSE' || action.type === 'SELL_HOUSE') {
-      const space = BOARD_SPACES_MAP.get(action.propertyId);
-      if (!space || space.type !== 'PROPERTY' || !space.colorGroup || !space.housePrice || currentState.ownership[action.propertyId] !== currentPlayer.id) return false;
-      const groupSpaces = BOARD_SPACES.filter(s => s.colorGroup === space!.colorGroup);
-      const ownsAll = groupSpaces.every(s => currentState.ownership[s.id] === currentPlayer.id);
-      if (!ownsAll) return false;
-      
-      const currentBuildings = currentState.buildings[space!.id] || 0;
-      if (action.type === 'BUY_HOUSE') {
-        const anyMortgaged = groupSpaces.some(s => currentState.mortgagedProperties[s.id]);
-        if (anyMortgaged || currentBuildings >= 5 || currentPlayer.money < (space!.housePrice || 0)) return false;
-        const minBuildings = Math.min(...groupSpaces.map(s => currentState.buildings[s.id] || 0));
-        if (currentBuildings > minBuildings) return false;
-        
-        if (currentBuildings === 4) {
-          const totalHotels = Object.values(currentState.buildings).filter(b => b === 5).length;
-          if (totalHotels >= 12) return false;
-        } else {
-          const totalHouses = Object.values(currentState.buildings).reduce((acc: number, b: number) => acc + (b > 0 && b < 5 ? b : 0), 0) as number;
-          if (totalHouses >= 32) return false;
-        }
-      } else {
-        if (currentBuildings <= 0) return false;
-        const maxBuildings = Math.max(...groupSpaces.map(s => currentState.buildings[s.id] || 0));
-        if (currentBuildings < maxBuildings) return false;
-      }
-      return true;
+    if (action.type === 'BUY_HOUSE') {
+      return canBuyHouse(currentState, currentPlayer.id, action.propertyId);
+    }
+    if (action.type === 'SELL_HOUSE') {
+      return canSellHouse(currentState, currentPlayer.id, action.propertyId);
     }
     
     if (action.type === 'PROPOSE_TRADE') {
@@ -1003,10 +977,7 @@ export const MonopolyEngine: IGameEngine<IMonopolyState, MonopolyAction, Monopol
     }
 
     if (action.type === 'BUY_PROPERTY') {
-      const space = BOARD_SPACES[currentPlayer.position];
-      if (!space || space.type !== 'PROPERTY' || !space.price) return false;
-      if (currentState.ownership[space.id]) return false;
-      return currentPlayer.money >= space.price;
+      return canBuyPropertyOnCurrentSpace(currentState, currentPlayer.id);
     }
 
     return false;

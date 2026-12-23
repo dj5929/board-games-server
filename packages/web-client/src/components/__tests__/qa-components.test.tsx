@@ -6,7 +6,8 @@ import { CatanDiscardModal } from '../CatanDiscardModal';
 import { CatanRobberVictimModal } from '../CatanRobberVictimModal';
 import { CatanTradeManager } from '../CatanTradeManager';
 import { RulebookModal } from '../RulebookModal';
-import type { CatanPlayer } from '@packages/catan-engine';
+import type { CatanPlayer, Edge, Hex, Vertex } from '@packages/catan-engine';
+import { playerId as pid } from '@packages/engine-core';
 
 afterEach(() => {
   cleanup();
@@ -28,6 +29,18 @@ function seededRng(seed: number) {
 function makeCatanState(): ICatanState {
   const base = CatanEngine.getInitialState(['p1', 'p2', 'p3'] as never, seededRng(42));
   return structuredClone(base) as ICatanState;
+}
+
+type MutableCatanState = {
+  -readonly [K in keyof ICatanState]: K extends 'players'
+    ? CatanPlayer[]
+    : K extends 'board'
+      ? { hexes: Hex[]; vertices: Record<string, Vertex>; edges: Record<string, Edge> }
+      : ICatanState[K];
+};
+
+function mutableCatanState(): MutableCatanState {
+  return makeCatanState() as unknown as MutableCatanState;
 }
 
 function card(id: string, type: IDevCard['type'], boughtThisTurn = false): IDevCard {
@@ -56,10 +69,11 @@ describe('QA RTL: CatanDevCardManager', () => {
   });
 
   it('gates Buy Card on turn ownership, resources and a non-empty deck', () => {
-    const state = makeCatanState() as any;
-    state.activePlayerId = 'p1';
+    const state = mutableCatanState();
+    state.turnPhase = 'MAIN_TURN';
+    state.activePlayerId = pid('p1');
     state.devCardDeck = ['KNIGHT'];
-    state.players = state.players.map((p: any) =>
+    state.players = state.players.map((p) =>
       p.id === 'p1'
         ? { ...p, resources: { WOOD: 0, BRICK: 0, SHEEP: 1, WHEAT: 1, ORE: 1 }, developmentCards: [] }
         : p
@@ -74,14 +88,14 @@ describe('QA RTL: CatanDevCardManager', () => {
     expect(props.onBuyCard).toHaveBeenCalledTimes(1);
 
     // Not my turn -> disabled even with exact resources.
-    state.activePlayerId = 'p2';
+    state.activePlayerId = pid('p2');
     props = devCardProps(state);
     rerender(<CatanDevCardManager {...props} />);
     expect((screen.getByRole('button', { name: 'Buy Card' }) as HTMLButtonElement).disabled).toBe(true);
 
     // My turn but missing 1 ORE -> disabled.
-    state.activePlayerId = 'p1';
-    state.players = state.players.map((p: any) =>
+    state.activePlayerId = pid('p1');
+    state.players = state.players.map((p) =>
       p.id === 'p1' ? { ...p, resources: { WOOD: 4, BRICK: 4, SHEEP: 4, WHEAT: 4, ORE: 0 } } : p
     );
     props = devCardProps(state);
@@ -89,7 +103,7 @@ describe('QA RTL: CatanDevCardManager', () => {
     expect((screen.getByRole('button', { name: 'Buy Card' }) as HTMLButtonElement).disabled).toBe(true);
 
     // Empty deck -> disabled.
-    state.players = state.players.map((p: any) =>
+    state.players = state.players.map((p) =>
       p.id === 'p1' ? { ...p, resources: { WOOD: 0, BRICK: 0, SHEEP: 1, WHEAT: 1, ORE: 1 } } : p
     );
     state.devCardDeck = [];
@@ -100,10 +114,10 @@ describe('QA RTL: CatanDevCardManager', () => {
   });
 
   it('names cards, disables unplayable cards, hides Play on Victory Point cards, and closes via ×', () => {
-    const state = makeCatanState() as any;
-    state.activePlayerId = 'p1';
+    const state = mutableCatanState();
+    state.activePlayerId = pid('p1');
     state.devCardDeck = ['KNIGHT', 'KNIGHT'];
-    state.players = state.players.map((p: any) =>
+    state.players = state.players.map((p) =>
       p.id === 'p1'
         ? {
             ...p,
@@ -137,17 +151,17 @@ describe('QA RTL: CatanDevCardManager', () => {
 
     first.unmount();
     // Non-turn disables all play buttons.
-    state.activePlayerId = 'p3';
+    state.activePlayerId = pid('p3');
     render(<CatanDevCardManager {...devCardProps(state)} />);
     const secondPlay = screen.getAllByRole('button', { name: 'Play' }) as HTMLButtonElement[];
     expect(secondPlay.every((b) => b.disabled)).toBe(true);
   });
 
   it('plays Knight and Road Building cards through the confirmation overlay and Cancel returns', () => {
-    const state = makeCatanState() as any;
-    state.activePlayerId = 'p1';
+    const state = mutableCatanState();
+    state.activePlayerId = pid('p1');
     state.devCardDeck = ['KNIGHT'];
-    state.players = state.players.map((p: any) =>
+    state.players = state.players.map((p) =>
       p.id === 'p1'
         ? { ...p, developmentCards: [card('k1', 'KNIGHT'), card('r1', 'ROAD_BUILDING')] }
         : p
@@ -179,10 +193,10 @@ describe('QA RTL: CatanDevCardManager', () => {
   });
 
   it('passes selected Year of Plenty resources in order and closes', () => {
-    const state = makeCatanState() as any;
-    state.activePlayerId = 'p1';
+    const state = mutableCatanState();
+    state.activePlayerId = pid('p1');
     state.devCardDeck = ['KNIGHT'];
-    state.players = state.players.map((p: any) =>
+    state.players = state.players.map((p) =>
       p.id === 'p1' ? { ...p, developmentCards: [card('y1', 'YEAR_OF_PLENTY')] } : p
     );
     const props = devCardProps(state);
@@ -201,10 +215,10 @@ describe('QA RTL: CatanDevCardManager', () => {
   });
 
   it('passes the selected Monopoly resource and closes', () => {
-    const state = makeCatanState() as any;
-    state.activePlayerId = 'p1';
+    const state = mutableCatanState();
+    state.activePlayerId = pid('p1');
     state.devCardDeck = ['KNIGHT'];
-    state.players = state.players.map((p: any) =>
+    state.players = state.players.map((p) =>
       p.id === 'p1' ? { ...p, developmentCards: [card('m1', 'MONOPOLY')] } : p
     );
     const props = devCardProps(state);
@@ -344,11 +358,15 @@ describe('QA RTL: RulebookModal', () => {
 });
 
 describe('QA RTL: CatanTradeManager', () => {
-  function tradeState(overrides: Partial<ICatanState> = {}): ICatanState {
-    const state = makeCatanState() as any;
-    state.activePlayerId = 'p1';
+  function mutableTradeState(overrides: Partial<ICatanState> = {}): MutableCatanState {
+    const state = mutableCatanState();
+    state.activePlayerId = pid('p1');
     state.activeTrade = null;
-    return { ...state, ...overrides } as ICatanState;
+    return Object.assign(state, overrides);
+  }
+
+  function tradeState(overrides: Partial<ICatanState> = {}): ICatanState {
+    return mutableTradeState(overrides);
   }
 
   function tradeProps(state: ICatanState, playerId = 'p1') {
@@ -365,22 +383,22 @@ describe('QA RTL: CatanTradeManager', () => {
   }
 
   it('computes bank exchange rates from owned vertices and adjacent port edges', () => {
-    const state = tradeState() as any;
+    const state = mutableTradeState();
     const vertexIds = Object.keys(state.board.vertices);
     const edgeIds = Object.keys(state.board.edges);
     // Give p1 a building on every vertex so every port edge is reachable,
     // add a 3:1 port and a WOOD 2:1 port.
     state.board.vertices = Object.fromEntries(
-      vertexIds.map((id) => [id, { ...state.board.vertices[id], owner: 'p1', building: 'SETTLEMENT' }])
+      vertexIds.map((id) => [id, { ...state.board.vertices[id]!, id, owner: pid('p1'), building: 'SETTLEMENT' }])
     );
     state.board.edges = Object.fromEntries(
       edgeIds.map((id) => [
         id,
-        { ...state.board.edges[id], owner: id === edgeIds[0] ? 'p1' : null, port: id === edgeIds[0] ? 'WOOD' : id === edgeIds[1] ? '3:1' : null },
+        { ...state.board.edges[id]!, id, owner: id === edgeIds[0] ? pid('p1') : null, port: id === edgeIds[0] ? 'WOOD' : id === edgeIds[1] ? '3:1' : null },
       ])
     );
     // Ensure vertices actually expose the id field used by the component.
-    for (const [id, vertex] of Object.entries<any>(state.board.vertices)) vertex.id = id;
+    for (const [id, vertex] of Object.entries(state.board.vertices)) vertex.id = id;
 
     render(<CatanTradeManager {...tradeProps(state)} />);
     const giveSection = screen.getByText('Give to Bank:').parentElement as HTMLElement;
@@ -470,12 +488,12 @@ describe('QA RTL: CatanTradeManager', () => {
   it('renders active trade details and role-specific actions for proposer, recipient and bystander', () => {
     const activeTrade = {
       id: 'trade-1',
-      fromPlayerId: 'p1',
-      toPlayerId: 'p2',
+      fromPlayerId: pid('p1'),
+      toPlayerId: pid('p2'),
       offer: { WOOD: 2, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 },
       request: { WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 1, ORE: 0 },
     };
-    const state = tradeState({ activeTrade } as any);
+    const state = tradeState({ activeTrade });
 
     // Proposer view.
     let props = tradeProps(state, 'p1');

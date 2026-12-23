@@ -1,10 +1,33 @@
 @import "tailwindcss";
 
-body {
-  @apply bg-gray-900 text-white font-sans antialiased;
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Semantic design tokens (OKLCH). Brand tokens map to app-wide surfaces. */
+  --color-brand-backdrop: oklch(0.21 0.034 264.665);
+  --color-brand-surface: oklch(0.278 0.033 256.848);
+  --color-brand-primary: oklch(0.546 0.245 262.881);
+  --color-brand-accent: oklch(0.795 0.184 86.047);
+  --color-brand-danger: oklch(0.577 0.245 27.325);
+  --color-app-bg: var(--color-brand-backdrop);
+  --color-app-surface: var(--color-brand-surface);
+  --color-app-primary: var(--color-brand-primary);
+  --color-app-accent: var(--color-brand-accent);
+
+  --animate-dice-rolling: dice-rolling 0.8s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+
+  @keyframes dice-rolling {
+    0% { transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg); }
+    50% { transform: rotateX(720deg) rotateY(360deg) rotateZ(180deg); }
+    100% { transform: var(--final-transform); }
+  }
 }
 
-/* Dice3D styles — extracted from inline <style> to avoid per-mount re-injection */
+body {
+  @apply bg-app-bg text-white font-sans antialiased;
+}
+
+/* Dice3D styles - extracted from inline <style> to avoid per-mount re-injection */
 .dice-container {
   perspective: 1000px;
 }
@@ -15,12 +38,7 @@ body {
   transition: transform 1s cubic-bezier(0.25, 1, 0.5, 1);
 }
 .dice-rolling {
-  animation: dice-rolling 0.8s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
-}
-@keyframes dice-rolling {
-  0% { transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg); }
-  50% { transform: rotateX(720deg) rotateY(360deg) rotateZ(180deg); }
-  100% { transform: var(--final-transform); }
+  animation: var(--animate-dice-rolling);
 }
 .face-1 { transform: translateZ(40px); }
 .face-2 { transform: rotateX(90deg) translateZ(40px); }

@@ -166,6 +166,10 @@ export const ALL_NINJA_CARDS: readonly NinjaCard[] = [
   }
 ];
 
+export function getNinjaCardName(cardId: string): string {
+  return ALL_NINJA_CARDS.find(card => card.id === cardId)?.name ?? cardId;
+}
+
 export type HonorTokenValue = 2 | 3 | 4;
 
 /** Initial 35 Honor tokens: 15x 2pt, 12x 3pt, 8x 4pt. */

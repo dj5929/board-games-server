@@ -1,19 +1,25 @@
 import { useState, useMemo } from 'react';
-import { boardGraph, type ICatanState, type ResourceType } from '@packages/catan-engine';
+import {
+  getBankExchangeRates,
+  TRADEABLE_RESOURCES,
+  type ICatanState,
+  type ResourceType,
+  type TradeableResource,
+} from '@packages/catan-engine';
 import type { PlayerId } from '@packages/engine-core';
 
 interface Props {
   state: ICatanState;
   playerId: string;
   onTradeBank: (offerResource: ResourceType, requestResource: ResourceType, amount: number) => void;
-  onProposeTrade: (toPlayerId: PlayerId, offer: Record<Exclude<ResourceType, 'DESERT'>, number>, request: Record<Exclude<ResourceType, 'DESERT'>, number>) => void;
+  onProposeTrade: (toPlayerId: PlayerId, offer: Record<TradeableResource, number>, request: Record<TradeableResource, number>) => void;
   onAcceptTrade: () => void;
   onRejectTrade: () => void;
   onCancelTrade: () => void;
   onClose: () => void;
 }
 
-const RESOURCES: Exclude<ResourceType, 'DESERT'>[] = ['WOOD', 'BRICK', 'SHEEP', 'WHEAT', 'ORE'];
+const RESOURCES = TRADEABLE_RESOURCES;
 
 const RESOURCE_COLORS: Record<string, string> = {
   WOOD: 'bg-green-500',
@@ -29,8 +35,8 @@ export function CatanTradeManager({ state, playerId, onTradeBank, onProposeTrade
   const [bankRequest, setBankRequest] = useState<ResourceType | null>(null);
   
   const [playerTarget, setPlayerTarget] = useState<PlayerId | null>(null);
-  const [offerCounts, setOfferCounts] = useState<Record<string, number>>({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
-  const [requestCounts, setRequestCounts] = useState<Record<string, number>>({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
+  const [offerCounts, setOfferCounts] = useState<Record<TradeableResource, number>>({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
+  const [requestCounts, setRequestCounts] = useState<Record<TradeableResource, number>>({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
 
   const isActivePlayer = state.activePlayerId === playerId;
   const activeTrade = state.activeTrade;
@@ -43,34 +49,18 @@ export function CatanTradeManager({ state, playerId, onTradeBank, onProposeTrade
 
   const handlePropose = () => {
     if (playerTarget) {
-      onProposeTrade(playerTarget as PlayerId, offerCounts as any, requestCounts as any);
+      onProposeTrade(playerTarget, offerCounts, requestCounts);
     }
   };
 
-  // Precompute each resource's best bank exchange rate in a single vertex walk
-  // (instead of one full walk per resource on every render) so rate lookups are O(1).
-  const portRates = useMemo(() => {
-    const best: Record<string, number> = {};
-    Object.values(state.board.vertices).forEach(vertex => {
-      if (vertex.owner !== playerId || !vertex.building) return;
-      const edges = boardGraph.vertices[vertex.id]?.adjacentEdges || [];
-      edges.forEach((eId: string) => {
-        const port = state.board.edges[eId]?.port;
-        for (const resource of RESOURCES) {
-          if (port === '3:1') best[resource] = Math.min(best[resource] ?? 4, 3);
-          if (port === resource) best[resource] = Math.min(best[resource] ?? 4, 2);
-        }
-      });
-    });
-    const rates = new Map<ResourceType, number>();
-    for (const resource of RESOURCES) rates.set(resource, best[resource] ?? 4);
-    return rates;
-  }, [state.board, playerId]);
+  // Engine owns the port-rate rules; compute all resource rates once per board/seat.
+  const portRates = useMemo(
+    () => getBankExchangeRates(state, playerId),
+    [state, playerId]
+  );
 
-  const getBankExchangeRate = (resource: ResourceType) => {
-    if (resource === 'DESERT') return 4;
-    return portRates.get(resource) ?? 4;
-  };
+  const bankRateFor = (resource: ResourceType) =>
+    resource === 'DESERT' ? 4 : portRates[resource];
 
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -160,7 +150,7 @@ export function CatanTradeManager({ state, playerId, onTradeBank, onProposeTrade
                         <label className="block text-sm font-bold text-slate-300 mb-2">Give to Bank:</label>
                         <div className="grid grid-cols-2 gap-2">
                           {RESOURCES.map(res => {
-                            const rate = getBankExchangeRate(res);
+                            const rate = bankRateFor(res);
                             return (
                               <button 
                                 key={res} 
@@ -224,9 +214,9 @@ export function CatanTradeManager({ state, playerId, onTradeBank, onProposeTrade
                             <div key={res} className="flex justify-between items-center">
                               <span className="text-xs text-slate-400">{res}</span>
                               <div className="flex items-center gap-2">
-                                <button onClick={() => setOfferCounts(c => ({...c, [res]: Math.max(0, c[res] - 1)}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">-</button>
+                                <button onClick={() => setOfferCounts(c => ({...c, [res]: Math.max(0, (c[res] ?? 0) - 1)}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">-</button>
                                 <span className="w-4 text-center text-sm text-white">{offerCounts[res]}</span>
-                                <button onClick={() => setOfferCounts(c => ({...c, [res]: c[res] + 1}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">+</button>
+                                <button onClick={() => setOfferCounts(c => ({...c, [res]: (c[res] ?? 0) + 1}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">+</button>
                               </div>
                             </div>
                           ))}
@@ -240,9 +230,9 @@ export function CatanTradeManager({ state, playerId, onTradeBank, onProposeTrade
                             <div key={res} className="flex justify-between items-center">
                               <span className="text-xs text-slate-400">{res}</span>
                               <div className="flex items-center gap-2">
-                                <button onClick={() => setRequestCounts(c => ({...c, [res]: Math.max(0, c[res] - 1)}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">-</button>
+                                <button onClick={() => setRequestCounts(c => ({...c, [res]: Math.max(0, (c[res] ?? 0) - 1)}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">-</button>
                                 <span className="w-4 text-center text-sm text-white">{requestCounts[res]}</span>
-                                <button onClick={() => setRequestCounts(c => ({...c, [res]: c[res] + 1}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">+</button>
+                                <button onClick={() => setRequestCounts(c => ({...c, [res]: (c[res] ?? 0) + 1}))} className="w-6 h-6 bg-slate-700 rounded text-slate-300">+</button>
                               </div>
                             </div>
                           ))}

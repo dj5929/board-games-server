@@ -6,6 +6,7 @@ import {
   GEM_INFO,
   hasAnyLegalMainTurnMove,
   MAX_RESERVED_CARDS,
+  NOBLE_TILES,
   TOKEN_TYPES,
   type CardTier,
   type GemColor,
@@ -19,15 +20,15 @@ import { RoomInvite } from './RoomInvite';
 import { RulebookModal } from './RulebookModal';
 import { TurnTimer } from './TurnTimer';
 import { RoomShell } from './RoomShell';
-import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
+import { useGameRoom, type RoomFrame, type RoomFrameContext } from '../hooks/useGameRoom';
 import { SoundEngine } from '../utils/SoundEngine';
 
 interface Props {
   roomId: string;
   localPlayerIds: string[];
   sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
+  spectatorId?: string | undefined;
+  roomCode?: string | undefined;
   onLeave: () => void;
 }
 
@@ -50,8 +51,10 @@ function formatEventMessage(ev: SplendorEvent): string {
       return `${ev.playerId} bought a Tier ${ev.tier} ${GEM_INFO[ev.bonus].label} card (+${ev.points} VP).`;
     case 'TOKENS_DISCARDED':
       return `${ev.playerId} discarded ${formatTokensSummary(ev.tokens)}.`;
-    case 'NOBLE_VISITED':
-      return `${ev.nobleName} visited ${ev.playerId} (+3 VP)!`;
+    case 'NOBLE_VISITED': {
+      const nobleName = NOBLE_TILES.find(n => n.id === ev.nobleId)?.name ?? ev.nobleId;
+      return `${nobleName} visited ${ev.playerId} (+3 VP)!`;
+    }
     case 'TURN_PASSED':
       return `${ev.playerId} passed (no legal moves).`;
     case 'FINAL_ROUND_TRIGGERED':
@@ -85,7 +88,7 @@ export function SplendorRoom({
   const isSpectator = Boolean(spectatorId);
   const stepKeyRef = useRef('');
 
-  function handleFrame(msg: any, ctx: RoomFrameContext) {
+  function handleFrame(msg: RoomFrame, ctx: RoomFrameContext) {
     if (msg.type === 'STATE_UPDATE') {
       const nextState = msg.state as SplendorState;
       const nextKey = `${nextState.phase}:${nextState.turnNumber}:${nextState.activePlayerId ?? ''}`;

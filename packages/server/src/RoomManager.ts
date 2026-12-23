@@ -1,4 +1,4 @@
-import { Room, generateRoomCode, ROOM_SNAPSHOT_SCHEMA_VERSION } from './Room';
+import { Room, generateRoomCode, ROOM_SNAPSHOT_SCHEMA_VERSION, type IRoomSnapshot } from './Room';
 import { GAME_CONFIGS, IGameEngine, IGameState, IPlayerAction, IGameEvent, IRandomProvider, createSeededRandom, type GameType } from '@packages/engine-core';
 import { RedisStore, redisReviver } from './RedisStore';
 import { PubSubManager } from './PubSubManager';
@@ -22,9 +22,9 @@ type Logger = Pick<typeof console, 'log'>;
  * Unversioned snapshots (pre-schema-version) and explicit v0 snapshots are
  * migrated forward by filling in defaults for fields added since.
  */
-export function migrateRoomSnapshot(data: unknown): Record<string, any> | null {
+export function migrateRoomSnapshot(data: unknown): IRoomSnapshot | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const snapshot = data as Record<string, any>;
+  const snapshot = data as Record<string, unknown>;
   if (typeof snapshot.id !== 'string' || snapshot.id.length === 0) return null;
   if (typeof snapshot.gameType !== 'string' || snapshot.gameType.length === 0) return null;
   if (!snapshot.state || typeof snapshot.state !== 'object') return null;
@@ -36,14 +36,22 @@ export function migrateRoomSnapshot(data: unknown): Record<string, any> | null {
   }
 
   return {
-    ...snapshot,
+    ...(snapshot as unknown as IRoomSnapshot),
     schemaVersion: ROOM_SNAPSHOT_SCHEMA_VERSION,
-    sessionTokens: Array.isArray(snapshot.sessionTokens) ? snapshot.sessionTokens : [],
-    tokenIssuedAt: Array.isArray(snapshot.tokenIssuedAt) ? snapshot.tokenIssuedAt : [],
-    disconnectedAt: Array.isArray(snapshot.disconnectedAt) ? snapshot.disconnectedAt : [],
-    botSeats: Array.isArray(snapshot.botSeats) ? snapshot.botSeats : [],
+    sessionTokens: Array.isArray(snapshot.sessionTokens)
+      ? (snapshot.sessionTokens as Array<[string, string]>)
+      : [],
+    tokenIssuedAt: Array.isArray(snapshot.tokenIssuedAt)
+      ? (snapshot.tokenIssuedAt as Array<[string, number]>)
+      : [],
+    disconnectedAt: Array.isArray(snapshot.disconnectedAt)
+      ? (snapshot.disconnectedAt as Array<[string, number]>)
+      : [],
+    botSeats: Array.isArray(snapshot.botSeats) ? (snapshot.botSeats as string[]) : [],
   };
 }
+
+type ManagedRoom = Room<IGameState, IPlayerAction, IGameEvent>;
 
 /** A single row of the public room browser (`GET /rooms`). */
 export interface RoomDirectoryEntry {
@@ -64,19 +72,18 @@ export interface RoomDirectoryEntry {
 }
 
 export class RoomManager {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private rooms: Map<string, Room<any, any, any>> = new Map();
+  private rooms: Map<string, ManagedRoom> = new Map();
   /** Subset of live rooms that contain at least one server-side bot seat, so
    *  BotController sweeps only rooms that can ever have a bot turn. */
-  private botRoomSet: Set<Room<any, any, any>> = new Set();
+  private botRoomSet: Set<ManagedRoom> = new Set();
   /** Rooms indexed by their human-shareable invite code. Codes are matched
    *  case-insensitively (uppercased at lookup), so `abc123` and `ABC123` hit
    *  the same room. */
-  private codeToRoom: Map<string, Room<any, any, any>> = new Map();
+  private codeToRoom: Map<string, ManagedRoom> = new Map();
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
   private logger: Logger = console;
   private pubsub: PubSubManager;
-  private onBotActivity: ((room: Room<any, any, any>) => void) | null = null;
+  private onBotActivity: ((room: ManagedRoom) => void) | null = null;
 
   constructor() {
     this.pubsub = new PubSubManager();
@@ -92,7 +99,7 @@ export class RoomManager {
   }
 
   /** Register a listener notified when a bot room mutates state (used to wake BotController early). */
-  public setOnBotActivity(cb: ((room: Room<any, any, any>) => void) | null) {
+  public setOnBotActivity(cb: ((room: ManagedRoom) => void) | null) {
     this.onBotActivity = cb;
     for (const room of this.botRoomSet) {
       if (typeof room.setOnBotStateChanged === 'function') {
@@ -226,7 +233,7 @@ export class RoomManager {
     // via Promise.allSettled, rather than one sequential `await` round-trip per
     // room (10k rooms = 10k sequential Redis GETs today).
     const BATCH_SIZE = 50;
-    const results: Array<{ key: string; data?: any }> = [];
+    const results: Array<{ key: string; data?: unknown }> = [];
     for (let i = 0; i < keys.length; i += BATCH_SIZE) {
       const batch = keys.slice(i, i + BATCH_SIZE);
       const settled = await Promise.allSettled(
@@ -250,9 +257,12 @@ export class RoomManager {
     // Schema gate (Rule 16): migrate legacy snapshots or discard incompatible
     // ones before constructing rooms, so rolling deploys never rehydrate a
     // mismatched state shape. Structurally invalid snapshots are dropped too.
-    const compatible: Array<{ key: string; data: Record<string, any>; wasLegacy: boolean }> = [];
+    const compatible: Array<{ key: string; data: IRoomSnapshot; wasLegacy: boolean }> = [];
     for (const { key, data } of results) {
-      const rawVersion = data && typeof data === 'object' ? (data as any).schemaVersion : undefined;
+      const rawVersion =
+        data && typeof data === 'object' && 'schemaVersion' in data
+          ? (data as { schemaVersion?: unknown }).schemaVersion
+          : undefined;
       const migrated = migrateRoomSnapshot(data);
       if (!migrated) {
         this.logger.log(
@@ -287,8 +297,12 @@ export class RoomManager {
           } while (usedCodes.has(roomCode));
           usedCodes.add(roomCode);
         }
-        const hasStoredSeed = typeof data.initialSeed === 'number' && Number.isFinite(data.initialSeed);
-        const roomRng = hasStoredSeed ? createSeededRandom(data.initialSeed) : rng;
+        const storedSeed =
+          typeof data.initialSeed === 'number' && Number.isFinite(data.initialSeed)
+            ? data.initialSeed
+            : undefined;
+        const hasStoredSeed = storedSeed !== undefined;
+        const roomRng = hasStoredSeed ? createSeededRandom(storedSeed) : rng;
         const room = new Room(data.id, data.gameType, engine, roomRng, [], data.state, {
           isHotSeat: data.isHotSeat === true,
           ownerPlayerId: data.ownerPlayerId ?? null,
@@ -296,7 +310,7 @@ export class RoomManager {
           botSeats: data.botSeats ?? [],
           isPublic: data.isPublic === true,
           roomCode,
-          seed: hasStoredSeed ? data.initialSeed : undefined,
+          ...(hasStoredSeed ? { seed: storedSeed } : {}),
         });
         room.loadState(data);
         room.setPubSub(this.pubsub);
@@ -374,7 +388,7 @@ export class RoomManager {
             if (disconnectedAt && now - disconnectedAt > 5 * 60 * 1000) {
               this.logger.log(`[RoomManager] Player ${target.playerId} in room ${id} disconnected for >5 mins. Forfeiting step.`);
               room.disconnectedAt.delete(target.playerId);
-              room.dispatch(target.action as any);
+              room.dispatch(target.action);
             }
           }
         }

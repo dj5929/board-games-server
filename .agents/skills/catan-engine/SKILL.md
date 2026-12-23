@@ -7,7 +7,7 @@ description: Use this skill when working on the Catan engine to understand the i
 **Preparation & Initial Placement**:
 - Supports 3–4 players (`GAME_CONFIGS['catan']`) on a generated 19-hex board. Initial `status` is `'IN_PROGRESS'`.
 - Two-round snake initial placement (`INITIAL_PLACEMENT_1` forward through `placementOrder`, then `INITIAL_PLACEMENT_2` reversed) where each player places a settlement (`PLACE_INITIAL_SETTLEMENT`, respecting the distance rule) followed by an attached road (`PLACE_INITIAL_ROAD`).
-- **Codebase behavior**: Round-2 initial settlements do **not** award starting resources; all players enter `MAIN_TURN` with 0 resources, and the round-2 starter takes the first main turn.
+- **Starting Resources**: Following the official Catan rule, placing the round-2 initial settlement grants 1 resource per adjacent non-desert hex. The same grant is applied when `FORCE_SUBPHASE_STEP` auto-places a round-2 settlement. Round-1 settlements grant nothing; players enter `MAIN_TURN` with those starting resources, and the round-2 starter takes the first main turn.
 
 **Turn Structure (`turnPhase`)**:
 - Phases: `INITIAL_PLACEMENT_1`, `INITIAL_PLACEMENT_2`, `MAIN_TURN`, `DISCARD_PHASE`, `ROBBER_PLACEMENT`.
@@ -37,7 +37,7 @@ description: Use this skill when working on the Catan engine to understand the i
 - Max 1 played dev card per turn (`playedDevCardThisTurn`), and a card cannot be played on the same turn it was bought (`boughtThisTurn`).
 - `PLAY_KNIGHT` moves the robber immediately inline during `MAIN_TURN` (and optionally steals) without entering `ROBBER_PLACEMENT`. `PLAY_ROAD_BUILDING` places 1 or 2 connected roads (up to the 15-road cap).
 - **VP Cards**: Counted automatically in `player.victoryPoints` upon purchase (no separate play action).
-- `getStateForPlayer` masks `devCardDeck` and opponents' `developmentCards` as `'HIDDEN'`.
+- `getStateForPlayer` masks `devCardDeck` and opponents' `developmentCards` as `'HIDDEN'`, masks opponents' `resources` to zeros while preserving `resourceCount`, and omits the stolen resource type from the public `STOLEN_RESOURCE` event. Hot-seat play uses a privacy curtain with `HOTSEAT_VIEWER` handoff like the other hidden-info rooms.
 
 **Win Condition & Awards**:
 - **Longest Road** (2 VP): Requires `>= 5` continuous roads; a solo leader takes the award, a tie lets the current holder retain it if still tied (otherwise resets `longestRoadOwner` to `null`), and dropping below 5 clears the award.

@@ -27,8 +27,8 @@ interface Props {
   chatMessages: ChatMessage[];
   onSendChat: (text: string) => void;
   onCloseChat: () => void;
-  localSenderId?: string;
-  localSenderRole?: 'player' | 'spectator';
+  localSenderId?: string | undefined;
+  localSenderRole?: 'player' | 'spectator' | undefined;
   toastTone?: 'default' | 'amber' | 'emerald' | 'indigo' | 'orange';
   toastPosition?: 'bottom' | 'top';
 }

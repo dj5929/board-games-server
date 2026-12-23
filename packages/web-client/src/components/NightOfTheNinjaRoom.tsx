@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playerId } from '@packages/engine-core';
-import type {
-  CardId,
-  NightOfTheNinjaEvent,
-  NightOfTheNinjaState,
-  ResolveCardPayload,
+import {
+  getNinjaCardName,
+  type CardId,
+  type CardSkipReason,
+  type HonorTokenGainSource,
+  type NightOfTheNinjaEvent,
+  type NightOfTheNinjaState,
+  type ResolveCardPayload,
 } from '@packages/night-of-the-ninja-engine';
 import { NightOfTheNinjaBoard } from './NightOfTheNinjaBoard';
 import { HouseBadge, NinjaCardView } from './NightOfTheNinjaCards';
@@ -13,16 +16,46 @@ import { RoomInvite } from './RoomInvite';
 import { RulebookModal } from './RulebookModal';
 import { TurnTimer } from './TurnTimer';
 import { RoomShell } from './RoomShell';
-import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
+import { useGameRoom, type RoomFrame, type RoomFrameContext } from '../hooks/useGameRoom';
 import { SoundEngine } from '../utils/SoundEngine';
 
 interface Props {
   roomId: string;
   localPlayerIds: string[];
   sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
+  spectatorId?: string | undefined;
+  roomCode?: string | undefined;
   onLeave: () => void;
+}
+
+function formatHonorGainSource(
+  source: HonorTokenGainSource,
+  house: string | undefined,
+  roundNumber: number | undefined
+): string {
+  switch (source) {
+    case 'WINNING_HOUSE':
+      return `${house ?? 'Winning'} House won round ${roundNumber ?? '?'}`;
+    case 'TIE':
+      return `Total House tie in round ${roundNumber ?? '?'}`;
+    case 'RONIN_SURVIVED':
+      return `Ronin survived round ${roundNumber ?? '?'}`;
+    case 'MARTYR':
+      return 'Martyr sacrifice';
+  }
+}
+
+function formatCardSkipReason(reason: CardSkipReason): string {
+  switch (reason) {
+    case 'OWNER_DEAD':
+      return 'Owner is no longer alive';
+    case 'NO_LIVING_TARGETS':
+      return 'No living targets';
+    case 'EMPTY_DISCARD_PILE':
+      return 'Discard pile is empty';
+    case 'NO_HONOR_TOKEN_LEADER':
+      return 'No player has more Honor tokens';
+  }
 }
 
 function formatEventMessage(ev: NightOfTheNinjaEvent): string {
@@ -40,19 +73,19 @@ function formatEventMessage(ev: NightOfTheNinjaEvent): string {
     case 'HOUSES_SWAPPED':
       return 'Two Houses were secretly swapped by Shapeshifter!';
     case 'HONOR_TOKEN_GAINED':
-      return `${ev.playerId} gained an Honor token (${ev.reason}).`;
+      return `${ev.playerId} gained an Honor token (${formatHonorGainSource(ev.source, ev.house, ev.roundNumber)}).`;
     case 'HONOR_TOKEN_STOLEN':
       return `${ev.thiefId} stole an Honor token from ${ev.victimId}!`;
     case 'HONOR_TOKENS_SWAPPED':
       return `${ev.playerAId} and ${ev.playerBId} swapped Honor tokens.`;
     case 'PLAYER_TARGETED':
-      return `${ev.attackerId} targeted ${ev.targetId} with ${ev.cardName}!`;
+      return `${ev.attackerId} targeted ${ev.targetId} with ${getNinjaCardName(ev.cardId)}!`;
     case 'REACT_PLAYED':
-      return `${ev.playerId} reacted with ${ev.cardName}!`;
+      return `${ev.playerId} reacted with ${getNinjaCardName(ev.cardId)}!`;
     case 'PLAYER_KILLED':
-      return `${ev.playerId} was eliminated by ${ev.byPlayerId} (${ev.cardName})!`;
+      return `${ev.playerId} was eliminated by ${ev.byPlayerId} (${getNinjaCardName(ev.cardId)})!`;
     case 'CARD_SKIPPED':
-      return `${ev.ownerId}'s ${ev.cardName} skipped: ${ev.reason}.`;
+      return `${ev.ownerId}'s ${getNinjaCardName(ev.cardId)} skipped: ${formatCardSkipReason(ev.skipReason)}.`;
     case 'ROUND_ENDED':
       return `Round ${ev.summary.roundNumber} ended — Winning House: ${ev.summary.winningHouse}.`;
     case 'TURN_TIMED_OUT':
@@ -130,7 +163,7 @@ export function NightOfTheNinjaRoom({
     [localPlayerIdsKey]
   );
 
-  function handleFrame(data: any, ctx: RoomFrameContext) {
+  function handleFrame(data: RoomFrame, ctx: RoomFrameContext) {
     if (data.type === 'STATE_UPDATE') {
       const nextBots: string[] = Array.isArray(data.botSeats) ? data.botSeats : botSeatsRef.current;
       if (Array.isArray(data.botSeats)) {
@@ -153,7 +186,7 @@ export function NightOfTheNinjaRoom({
     } else if (data.type === 'ACTION_REJECTED') {
       ctx.addToast(`Action rejected: ${data.error ?? 'Invalid action'}`);
     } else if (data.type === 'ERROR') {
-      setError(data.error);
+      setError(data.error ?? 'Connection error');
       ctx.addToast(`Error: ${data.error}`);
     } else if (data.type === 'EVENTS') {
       for (const ev of data.events as NightOfTheNinjaEvent[]) {

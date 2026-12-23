@@ -13,8 +13,8 @@ interface Props {
   messages: ChatMessage[];
   onSend: (text: string) => void;
   onClose: () => void;
-  localSenderId?: string;
-  localSenderRole?: 'player' | 'spectator';
+  localSenderId?: string | undefined;
+  localSenderRole?: 'player' | 'spectator' | undefined;
 }
 
 /** One-tap quick lines: each chip sends its text via the normal CHAT path. */

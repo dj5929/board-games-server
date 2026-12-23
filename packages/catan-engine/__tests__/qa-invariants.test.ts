@@ -3,6 +3,7 @@ import { playerId, type IRandomProvider } from '@packages/engine-core';
 import { DeterministicRNG } from '@packages/engine-core/test/helpers';
 import { CatanEngine } from '../src/CatanEngine';
 import { boardGraph } from '../src/board';
+import { getInitialSettlementResources } from '../src/rules';
 import type { ICatanAction, ICatanState, ResourceType } from '../src/types';
 
 const RESOURCES: Array<Exclude<ResourceType, 'DESERT'>> = ['WOOD', 'BRICK', 'SHEEP', 'WHEAT', 'ORE'];
@@ -413,6 +414,7 @@ describe('QA Catan: hidden-information projection matrix', () => {
     const base = CatanEngine.getInitialState(ids, mulberry32(1234));
     const players = base.players.map((p, idx) => ({
       ...p,
+      resources: { WOOD: idx + 1, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 },
       developmentCards: [
         { id: `secret-${idx}`, type: idx === 0 ? 'KNIGHT' as const : idx === 1 ? 'VICTORY_POINT' as const : 'MONOPOLY' as const, boughtThisTurn: idx === 2 }
       ]
@@ -442,6 +444,16 @@ describe('QA Catan: hidden-information projection matrix', () => {
       expect(p.developmentCards.every(c => c.id === 'HIDDEN')).toBe(true);
     }
     expect(spectator.devCardDeck.every(c => (c as string) === 'HIDDEN')).toBe(true);
+    // Opponent resource composition is masked while preserving total card counts.
+    expect(projP1.players[0]!.resources).toEqual(state.players[0]!.resources);
+    expect(projP1.players[1]!.resources).toEqual({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
+    expect(projP1.players[1]!.resourceCount).toBe(2);
+    expect(projP2.players[2]!.resources).toEqual({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
+    expect(projP2.players[2]!.resourceCount).toBe(3);
+    for (const p of spectator.players) {
+      expect(p.resources).toEqual({ WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 });
+      expect(p.resourceCount).toBeGreaterThan(0);
+    }
     // Projections never mutate or leak references back to the authoritative secret card objects.
     expect(state).toEqual(snapshot);
     expect(projP1.players[1]!.developmentCards[0]).not.toBe(state.players[1]!.developmentCards[0]);
@@ -449,6 +461,63 @@ describe('QA Catan: hidden-information projection matrix', () => {
     expect(projP1.players[0]!.developmentCards[0]!.id).toBe('secret-0');
   });
 
+
+  it('grants official starting resources on round-2 settlements, including FORCE_SUBPHASE_STEP auto-placement', () => {
+    const ids = [playerId('p1'), playerId('p2'), playerId('p3')];
+    const rng = new DeterministicRNG([0.1, 0.4, 0.7, 0.3, 0.8, 0.2]);
+    let state = CatanEngine.getInitialState(ids, rng);
+
+    // FORCE_SUBPHASE_STEP auto-places settlement + road as one step;
+    // 3 players x 2 initial rounds = 6 steps.
+    for (let stepCount = 0; stepCount < 6; stepCount++) {
+      expect(state.turnPhase === 'INITIAL_PLACEMENT_1' || state.turnPhase === 'INITIAL_PLACEMENT_2').toBe(true);
+      const active = state.activePlayerId!;
+      const beforeResources = state.players.find(p => p.id === active)!.resources;
+      const beforeTotal = Object.values(beforeResources).reduce((a, b) => a + b, 0);
+      const beforeSettlements = new Set(
+        Object.entries(state.board.vertices)
+          .filter(([, v]) => v.owner === active && v.building === 'SETTLEMENT')
+          .map(([id]) => id)
+      );
+      const wasRoundTwoSettlement = state.turnPhase === 'INITIAL_PLACEMENT_2' && state.placementStep === 'SETTLEMENT';
+
+      const res = CatanEngine.reduce(state, { type: 'FORCE_SUBPHASE_STEP', playerId: active }, rng);
+      expect(res.success).toBe(true);
+      if (!res.success) return;
+      state = res.data.nextState;
+
+      const afterResources = state.players.find(p => p.id === active)!.resources;
+      const afterTotal = Object.values(afterResources).reduce((a, b) => a + b, 0);
+      if (!wasRoundTwoSettlement) {
+        expect(afterTotal - beforeTotal).toBe(0);
+      } else {
+        const newVertexId = Object.entries(state.board.vertices).find(
+          ([id, v]) => v.owner === active && v.building === 'SETTLEMENT' && !beforeSettlements.has(id)
+        )?.[0];
+        expect(newVertexId).toBeDefined();
+        const expected = getInitialSettlementResources(state, newVertexId!);
+        const expectedTotal = Object.values(expected).reduce((sum, count) => sum + count, 0);
+        expect(afterTotal - beforeTotal).toBe(expectedTotal);
+        expect(afterTotal - beforeTotal).toBeGreaterThanOrEqual(1);
+      }
+    }
+    expect(state.turnPhase).toBe('MAIN_TURN');
+    for (const id of ids) {
+      const total = Object.values(state.players.find(p => p.id === id)!.resources).reduce((a, b) => a + b, 0);
+      expect(total).toBeGreaterThanOrEqual(1);
+      expect(total).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it('reveals player-held hidden information once the game is FINISHED (post-game reveal policy)', () => {
+    const state = stateWithSecrets();
+    const finished: ICatanState = { ...state, status: 'FINISHED', winner: playerId('p1') };
+    const projected = CatanEngine.getStateForPlayer!(finished, playerId('p2'));
+    expect(projected).toBe(finished);
+    expect(projected.players[0]!.resources).toEqual(finished.players[0]!.resources);
+    expect(projected.players[0]!.developmentCards[0]!.id).toBe('secret-0');
+    expect(projected.devCardDeck).toEqual(finished.devCardDeck);
+  });
   it('does not declare a shared projection because per-player dev cards differ', () => {
     const state = stateWithSecrets();
     expect(CatanEngine.hasSharedProjection).toBeUndefined();

@@ -13,11 +13,14 @@ COPY packages/night-of-the-ninja-engine/package.json packages/night-of-the-ninja
 COPY packages/cluedo-engine/package.json packages/cluedo-engine/
 COPY packages/ticket-to-ride-engine/package.json packages/ticket-to-ride-engine/
 COPY packages/splendor-engine/package.json packages/splendor-engine/
+COPY packages/ai/package.json packages/ai/
+COPY packages/server/package.json packages/server/
 COPY packages/web-client/package.json packages/web-client/
 
 RUN npm ci
 
-# Copy engine sources (web-client imports @packages/* from source)
+# Copy engine sources (web-client imports @packages/* from source via the
+# package "default" export condition used by Vite)
 COPY tsconfig.json ./
 COPY packages/engine-core ./packages/engine-core
 COPY packages/monopoly-engine ./packages/monopoly-engine
@@ -40,4 +43,6 @@ FROM nginx:1.27-alpine AS runtime
 COPY --from=build /app/packages/web-client/dist /usr/share/nginx/html
 COPY packages/web-client/nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+  CMD wget -q --spider http://127.0.0.1/ || exit 1
 CMD ["nginx", "-g", "daemon off;"]

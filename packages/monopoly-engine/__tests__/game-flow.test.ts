@@ -89,7 +89,7 @@ describe('MonopolyEngine - Base Game Flow', () => {
     expect(next.players[0]!.doublesCount).toBe(0);
     expect(next.players[0]!.inJail).toBe(true);
     expect(next.players[0]!.position).toBe(10);
-    expect(res.data.events.some(e => e.type === 'WENT_TO_JAIL' && e.reason === 'Speeding (3 Doubles)')).toBe(true);
+    expect(res.data.events.some(e => e.type === 'WENT_TO_JAIL' && e.cause === 'THREE_DOUBLES')).toBe(true);
   });
 
   it('blocks BUY_PROPERTY on non-purchasable, owned, and unaffordable spaces', () => {
@@ -143,7 +143,7 @@ describe('MonopolyEngine - Jail', () => {
     expect(next.players[0]!.inJail).toBe(true);
     expect(next.players[0]!.position).toBe(10);
     expect(next.players[0]!.hasRolled).toBe(true);
-    expect(res.data.events.some(e => e.type === 'WENT_TO_JAIL' && e.reason === 'Landed on Go To Jail')).toBe(true);
+    expect(res.data.events.some(e => e.type === 'WENT_TO_JAIL' && e.cause === 'GO_TO_JAIL_SPACE')).toBe(true);
   });
 
   it('escapes jail on doubles (no extra turn) and moves that many spaces', () => {

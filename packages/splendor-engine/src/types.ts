@@ -141,7 +141,6 @@ export type SplendorEvent =
       readonly type: 'NOBLE_VISITED';
       readonly playerId: PlayerId;
       readonly nobleId: string;
-      readonly nobleName: string;
     }
   | { readonly type: 'TURN_PASSED'; readonly playerId: PlayerId }
   | {

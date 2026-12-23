@@ -409,7 +409,7 @@ describe('QA Scotland Yard: special rules and terminal outcomes', () => {
       expect(res.data.nextState.winner).toBe('DETECTIVE');
       expect(res.data.events).toContainEqual({
         type: 'GAME_OVER',
-        payload: { winner: 'DETECTIVE', reason: 'Mr. X is trapped!' }
+        payload: { winner: 'DETECTIVE', reasonCode: 'MR_X_TRAPPED' }
       });
     }
     expect(mrX!.id).toBe(state.playerOrder[0]);

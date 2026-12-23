@@ -1,5 +1,12 @@
-import { useState, useMemo } from 'react';
-import type { ICatanState, ResourceType, CatanPlayer } from '@packages/catan-engine';
+import { useEffect, useRef, useState, useMemo } from 'react';
+import {
+  getRobberVictimIds,
+  type ICatanEvent,
+  type ICatanState,
+  type ResourceType,
+  type CatanPlayer,
+  type TradeableResource,
+} from '@packages/catan-engine';
 import type { PlayerId } from '@packages/engine-core';
 import { CatanTradeManager } from './CatanTradeManager';
 import { CatanBoard } from './CatanBoard';
@@ -12,15 +19,26 @@ import { CatanDevCardManager } from './CatanDevCardManager';
 import { TurnTimer } from './TurnTimer';
 import { RoomInvite } from './RoomInvite';
 import { RoomShell } from './RoomShell';
-import { useGameRoom, type RoomFrameContext } from '../hooks/useGameRoom';
+import { useGameRoom, type RoomFrame, type RoomFrameContext } from '../hooks/useGameRoom';
 
 interface Props {
   roomId: string;
   localPlayerIds: string[];
   sessionToken: string;
-  spectatorId?: string;
-  roomCode?: string;
+  spectatorId?: string | undefined;
+  roomCode?: string | undefined;
   onLeave: () => void;
+}
+
+function activeTradeRecipientId(
+  state: ICatanState | null,
+  humanLocalIds: readonly string[],
+  viewerId: string | null
+): string | null {
+  const recipient = state?.activeTrade?.toPlayerId;
+  if (recipient && humanLocalIds.includes(recipient)) return recipient;
+  if (viewerId && viewerId !== '__spectator__' && humanLocalIds.includes(viewerId)) return viewerId;
+  return humanLocalIds[0] ?? null;
 }
 
 export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, roomCode, onLeave }: Props) {
@@ -35,14 +53,26 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   const [isPlayingKnight, setIsPlayingKnight] = useState(false);
   const [isPlayingRoadBuilding, setIsPlayingRoadBuilding] = useState(false);
   const [roadBuildingEdges, setRoadBuildingEdges] = useState<string[]>([]);
+  const [revealedSeat, setRevealedSeat] = useState<string | null>(null);
+  const stepKeyRef = useRef('');
   const isSpectator = !!spectatorId;
 
-  function handleFrame(data: any, ctx: RoomFrameContext) {
+  function handleFrame(data: RoomFrame, ctx: RoomFrameContext) {
     if (data.type === 'STATE_UPDATE') {
-      setState(data.state);
+      const nextState = data.state as ICatanState;
+      const pendingKey = Object.entries(nextState.pendingDiscards ?? {})
+        .filter(([, count]) => count > 0)
+        .map(([id]) => id)
+        .join(',');
+      const nextStepKey = `${nextState.activePlayerId ?? ''}:${nextState.turnPhase}:${nextState.placementStep}:${pendingKey}:${nextState.winner ?? ''}`;
+      if (stepKeyRef.current !== nextStepKey) {
+        stepKeyRef.current = nextStepKey;
+        setRevealedSeat(null);
+      }
+      setState(nextState);
       setBuildMode(null); // Reset build mode on state update
     } else if (data.type === 'EVENTS') {
-      data.events.forEach((ev: any) => {
+      ((data.events ?? []) as ICatanEvent[]).forEach(ev => {
         let msg = '';
         if (ev.type === 'DICE_ROLLED') {
           msg = `Dice rolled: ${ev.total} (${ev.dice1} + ${ev.dice2})`;
@@ -59,7 +89,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
         } else if (ev.type === 'CITY_UPGRADED') {
           msg = `City upgraded by ${ev.playerId}`;
         } else if (ev.type === 'RESOURCES_RECEIVED') {
-          msg = `${ev.playerId} received resources: ${Object.entries(ev.resources).filter(([,v]:any) => v > 0).map(([k,v]) => `${v} ${k}`).join(', ')}`;
+          msg = `${ev.playerId} received resources: ${Object.entries(ev.resources).filter(([, v]) => v > 0).map(([k,v]) => `${v} ${k}`).join(', ')}`;
         } else if (ev.type === 'BANK_TRADE') {
           msg = `${ev.playerId} traded ${ev.cost} ${ev.offerResource} for ${ev.amount} ${ev.requestResource} with Bank.`;
         } else if (ev.type === 'TRADE_PROPOSED') {
@@ -119,7 +149,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       ctx.addToast(`Action rejected: ${data.error}`);
       setBuildMode(null);
     } else if (data.type === 'ERROR') {
-      setError(data.error);
+      setError(data.error ?? 'Connection error');
       ctx.addToast(`Error: ${data.error}`);
       setBuildMode(null);
     }
@@ -140,6 +170,8 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
     setShowChat,
     turnTimer,
     spectatorCount,
+    botSeats,
+    serverViewerId,
     stableLocalPlayerIds,
   } = useGameRoom({
     roomId,
@@ -157,26 +189,52 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       setShowTradeManager(false);
       setShowDevCardManager(false);
       setDiceRoll(null);
+      setRevealedSeat(null);
       setError('');
     },
   });
 
+  const humanLocalIds = useMemo(
+    () => stableLocalPlayerIds.filter(id => !botSeats.includes(id)),
+    [stableLocalPlayerIds, botSeats]
+  );
+  const isHotSeatMultiHuman = !isSpectator && humanLocalIds.length > 1;
+
+  const pendingDiscarderId = state?.turnPhase === 'DISCARD_PHASE'
+    ? humanLocalIds.find(id => (state.pendingDiscards[id as PlayerId] ?? 0) > 0)
+    : undefined;
+  const neededHotSeatPlayer = state && state.status === 'IN_PROGRESS'
+    ? (state.turnPhase === 'DISCARD_PHASE'
+        ? pendingDiscarderId ?? null
+        : (state.activePlayerId && humanLocalIds.includes(state.activePlayerId) ? state.activePlayerId : null))
+    : null;
+
+  // Request HOTSEAT_VIEWER switch when revealing a seat in multi-human hot-seat.
+  useEffect(() => {
+    if (!isHotSeatMultiHuman || !revealedSeat) return;
+    if (serverViewerId === revealedSeat) return;
+    sendAction({ type: 'HOTSEAT_VIEWER', playerId: revealedSeat });
+  }, [isHotSeatMultiHuman, revealedSeat, serverViewerId, sendAction]);
+
+  const viewerId = isSpectator
+    ? '__spectator__'
+    : isHotSeatMultiHuman
+      ? (revealedSeat && serverViewerId === revealedSeat ? revealedSeat : null)
+      : (humanLocalIds[0] ?? stableLocalPlayerIds[0] ?? null);
+
+  const viewerPlayer = state && viewerId && viewerId !== '__spectator__'
+    ? state.players.find(p => p.id === viewerId) ?? null
+    : null;
+
   const activePlayerId = state?.activePlayerId || '';
-  const isMyTurn = localPlayerIds.includes(activePlayerId);
+  const isMyTurn = Boolean(viewerId && viewerId !== '__spectator__' && activePlayerId === viewerId);
 
   // Victims for the Robber Victim Modal - recomputed only when the target hex or
   // the board changes, not on every unrelated render.
   const robberVictims = useMemo<CatanPlayer[]>(() => {
     if (!robberHexId || !state) return [];
-    const adjacentVertexIds = Object.keys(state.board.vertices).filter(vId => vId.includes(robberHexId));
-    const adjacentOwners = new Set<string>();
-    adjacentVertexIds.forEach(vId => {
-      const v = state.board.vertices[vId];
-      if (v?.building && v.owner && v.owner !== activePlayerId) adjacentOwners.add(v.owner);
-    });
-    return state.players.filter(p =>
-      adjacentOwners.has(p.id) && Object.values(p.resources).reduce((a, b) => a + b, 0) > 0
-    );
+    const victimIds = new Set<string>(getRobberVictimIds(state, robberHexId, activePlayerId));
+    return state.players.filter(p => victimIds.has(p.id));
   }, [robberHexId, state, activePlayerId]);
 
   const isPlacementPhase = state?.turnPhase === 'INITIAL_PLACEMENT_1' || state?.turnPhase === 'INITIAL_PLACEMENT_2';
@@ -253,7 +311,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   };
 
   const discardingPlayerId = state?.turnPhase === 'DISCARD_PHASE'
-    ? (localPlayerIds.find(id => (state?.pendingDiscards[id as PlayerId] || 0) > 0) as PlayerId | undefined)
+    ? (pendingDiscarderId as PlayerId | undefined)
     : undefined;
 
   const handleDiscard = (resources: Record<Exclude<ResourceType, 'DESERT'>, number>) => {
@@ -265,11 +323,11 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
     sendAction({ type: 'BUY_DEV_CARD', playerId: activePlayerId });
   };
 
-  const handlePlayYearOfPlenty = (res1: any, res2: any) => {
+  const handlePlayYearOfPlenty = (res1: TradeableResource, res2: TradeableResource) => {
     sendAction({ type: 'PLAY_YEAR_OF_PLENTY', playerId: activePlayerId, resource1: res1, resource2: res2 });
   };
 
-  const handlePlayMonopoly = (res: any) => {
+  const handlePlayMonopoly = (res: TradeableResource) => {
     sendAction({ type: 'PLAY_MONOPOLY', playerId: activePlayerId, resource: res });
   };
 
@@ -277,16 +335,24 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
     sendAction({ type: 'TRADE_BANK', playerId: activePlayerId, offerResource, requestResource, amount });
   };
 
-  const handleProposeTrade = (toPlayerId: PlayerId, offer: any, request: any) => {
+  const handleProposeTrade = (
+    toPlayerId: PlayerId,
+    offer: Record<TradeableResource, number>,
+    request: Record<TradeableResource, number>
+  ) => {
     sendAction({ type: 'PROPOSE_TRADE', playerId: activePlayerId, toPlayerId, offer, request });
   };
 
+  const tradeResponderId = activeTradeRecipientId(state, humanLocalIds, viewerId);
+
   const handleAcceptTrade = () => {
-    sendAction({ type: 'ACCEPT_TRADE', playerId: localPlayerIds[0] });
+    if (!tradeResponderId) return;
+    sendAction({ type: 'ACCEPT_TRADE', playerId: tradeResponderId });
   };
 
   const handleRejectTrade = () => {
-    sendAction({ type: 'REJECT_TRADE', playerId: localPlayerIds[0] });
+    if (!tradeResponderId) return;
+    sendAction({ type: 'REJECT_TRADE', playerId: tradeResponderId });
   };
 
   const handleCancelTrade = () => {
@@ -294,7 +360,7 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   };
 
   const handleRematch = () => {
-    sendAction({ type: 'RESTART_GAME', playerId: localPlayerIds[0] });
+    sendAction({ type: 'RESTART_GAME', playerId: viewerId ?? humanLocalIds[0] ?? localPlayerIds[0] });
   };
 
   if (error || connectionError) {
@@ -311,11 +377,18 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
   }
 
   const activePlayer = state.players.find(p => p.id === activePlayerId);
-  const me = state.players.find(p => p.id === localPlayerIds[0]);
+  const me = viewerPlayer;
 
   // Check if I need to discard
   const discardingPlayer = discardingPlayerId ? state.players.find(p => p.id === discardingPlayerId) : undefined;
-  const myPendingDiscards = discardingPlayerId ? (state.pendingDiscards[discardingPlayerId] || 0) : 0;
+  const myPendingDiscards = discardingPlayerId
+    ? (state.pendingDiscards[discardingPlayerId] || 0)
+    : 0;
+  const showHotSeatCurtain =
+    isHotSeatMultiHuman &&
+    state.status === 'IN_PROGRESS' &&
+    neededHotSeatPlayer !== null &&
+    revealedSeat !== neededHotSeatPlayer;
 
   return (
     <div className="w-full max-w-7xl mx-auto flex flex-col gap-6 relative p-2 md:p-4">
@@ -329,11 +402,34 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
         chatMessages={chatMessages}
         onSendChat={sendChat}
         onCloseChat={() => setShowChat(false)}
-        localSenderId={isSpectator ? spectatorId : localPlayerIds[0]}
+        localSenderId={isSpectator ? spectatorId : viewerId ?? stableLocalPlayerIds[0]}
         localSenderRole={isSpectator ? 'spectator' : 'player'}
         toastTone="orange"
       >
-      {myPendingDiscards > 0 && discardingPlayer && (
+      {showHotSeatCurtain && neededHotSeatPlayer && (
+        <div className="bg-gray-900/95 border-2 border-orange-500/70 rounded-2xl p-8 text-center flex flex-col items-center gap-4 shadow-2xl">
+          <div className="text-xs uppercase tracking-widest text-orange-400 font-bold">
+            Pass the Device - Private Catan View
+          </div>
+          <h2 className="text-2xl font-black text-white">
+            Hand device to {neededHotSeatPlayer}
+          </h2>
+          <p className="text-sm text-gray-400 max-w-md">
+            Resource cards and development cards stay hidden until {neededHotSeatPlayer} confirms.
+          </p>
+          <button
+            type="button"
+            onClick={() => setRevealedSeat(neededHotSeatPlayer)}
+            className="px-6 py-3 rounded-xl bg-orange-600 hover:bg-orange-500 text-white font-bold shadow-lg"
+          >
+            Reveal {neededHotSeatPlayer}&apos;s Hand &amp; Controls
+          </button>
+        </div>
+      )}
+
+      {!showHotSeatCurtain && (
+      <>
+      {myPendingDiscards > 0 && discardingPlayer && viewerId === discardingPlayerId && (
         <CatanDiscardModal 
           requiredAmount={myPendingDiscards} 
           resources={discardingPlayer.resources} 
@@ -365,10 +461,10 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
       {showRules && (
         <RulebookModal game="CATAN" onClose={() => setShowRules(false)} />
       )}
-      {showTradeManager && (
+      {showTradeManager && viewerId && (
         <CatanTradeManager 
           state={state} 
-          playerId={localPlayerIds[0]!} 
+          playerId={viewerId} 
           onTradeBank={handleTradeBank}
           onProposeTrade={handleProposeTrade}
           onAcceptTrade={handleAcceptTrade}
@@ -572,6 +668,8 @@ export function CatanRoom({ roomId, localPlayerIds, sessionToken, spectatorId, r
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
       </RoomShell>
     </div>

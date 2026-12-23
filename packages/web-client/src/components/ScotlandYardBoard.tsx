@@ -8,7 +8,7 @@ import type { ScotlandYardMoveOption } from '../utils/scotlandYardMoves';
 interface Props {
   state: ScotlandYardState | null;
   localPlayerIds: string[];
-  hideMrX?: boolean;
+  hideMrX?: boolean | undefined;
   /** Legal destinations for the local active player; omitted/empty keeps the board read-only. */
   availableMoves?: readonly ScotlandYardMoveOption[];
   /** Called when the player picks a destination and transport (one click or via disambiguation). */
@@ -94,7 +94,7 @@ const StaticGraph = memo(function StaticGraph() {
   );
 });
 
-const PlayerTokens = memo(function PlayerTokens({ state, localPlayerIds, hideMrX }: { state: ScotlandYardState; localPlayerIds: string[]; hideMrX?: boolean }) {
+const PlayerTokens = memo(function PlayerTokens({ state, localPlayerIds, hideMrX }: { state: ScotlandYardState; localPlayerIds: string[]; hideMrX?: boolean | undefined }) {
   return (
     <>
       {state.players.map(player => {

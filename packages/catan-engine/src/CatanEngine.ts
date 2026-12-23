@@ -1,13 +1,15 @@
 import { playerId, GAME_CONFIGS, type IGameEngine, type IRandomProvider, type Result, type IStateTransition, type PlayerId } from '@packages/engine-core';
 import type { ICatanState, ICatanAction, ICatanEvent, CatanPlayer, ResourceType, Hex, Vertex, Edge, DevCardType } from './types';
 import { generateBoard, boardGraph } from './board';
-
-type TradeableResource = Exclude<ResourceType, 'DESERT'>;
-const VALID_RESOURCES = new Set<string>(['WOOD', 'BRICK', 'SHEEP', 'WHEAT', 'ORE']);
-
-function isValidResource(resource: string): resource is TradeableResource {
-  return VALID_RESOURCES.has(resource);
-}
+import {
+  canAffordDevCard,
+  getBankExchangeRate,
+  getInitialSettlementResources,
+  getResourceCount,
+  isPlayerAdjacentToHex,
+  isValidTradeableResource as isValidResource,
+  type TradeableResource,
+} from './rules';
 
 function getOwn<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
   return typeof key === 'string' && Object.prototype.hasOwnProperty.call(record, key)
@@ -47,45 +49,6 @@ function calculateLongestRoad(playerId: PlayerId, board: ICatanState['board']): 
   }
   
   let maxLength = 0;
-  // Fixed-size bitmask: 72 edges → 5 × 16‑bit words (indices 0‑4 always valid)
-  const visited = new Uint16Array(Math.ceil(EDGE_COUNT / 16));
-
-  function dfs(vertexId: string, visitedEdges: Readonly<Uint16Array>): number {
-    let maxSubPath = 0;
-    // Use boardGraph.vertices for adjacent edges, board.vertices for building check
-    const graphVertex = boardGraph.vertices[vertexId];
-    if (!graphVertex) return 0;
-    const boardVertex = board.vertices[vertexId];
-    // Block paths through opponent-occupied vertices (settlements/cities)
-    if (boardVertex && boardVertex.building && boardVertex.owner !== playerId) return 0;
-    const adjacentEdges = graphVertex.adjacentEdges;
-    
-    for (const edgeId of adjacentEdges) {
-      const graphEdge = boardGraph.edges[edgeId];
-      if (!graphEdge) continue;
-      const bitIdx = edgeToBit.get(edgeId);
-      if (bitIdx === undefined) continue;
-      const wordIdx = bitIdx >> 4;   // which 16-word (0‑4 safe)
-      const bitWithin = 1 << (bitIdx & 0xF);
-      // wordIdx is always < visited.length because EDGE_COUNT=72 → ceil(72/16)=5
-      if ((visitedEdges as any)[wordIdx] & bitWithin) continue; // already visited
-      
-      const edgeOwner: PlayerId | null = (board.edges[edgeId] as Edge).owner;
-      if (edgeOwner !== playerId) continue;
-      
-      // Mark visited
-      const newVisited = visitedEdges.slice(); // copy-on-write for recursion
-      (newVisited as any)[wordIdx] |= bitWithin; // wordIdx in range by invariant
-      
-      const nextVertices = graphEdge.adjacentVertices.filter((v2: string) => v2 !== vertexId);
-      for (const nextVertex of nextVertices) {
-        const subLength = 1 + dfs(nextVertex, newVisited);
-        if (subLength > maxSubPath) maxSubPath = subLength;
-      }
-    }
-    
-    return maxSubPath;
-  }
 
   // Memoization map: vertexId + visited bitmask → longest path from this state
   const memo = new Map<string, number>();
@@ -116,14 +79,14 @@ function calculateLongestRoad(playerId: PlayerId, board: ICatanState['board']): 
       if (bitIdx === undefined) continue;
       const wordIdx = bitIdx >> 4;
       const bitWithin = 1 << (bitIdx & 0xF);
-      if ((visitedEdges as any)[wordIdx] & bitWithin) continue; // already visited
+      if (((visitedEdges[wordIdx] ?? 0) & bitWithin) !== 0) continue; // already visited
       
       const edgeOwner: PlayerId | null = (board.edges[edgeId] as Edge).owner;
       if (edgeOwner !== playerId) continue;
       
       // Mark visited
       const newVisited = visitedEdges.slice(); // copy-on-write for recursion
-      (newVisited as any)[wordIdx] |= bitWithin; // wordIdx in range by invariant
+      newVisited[wordIdx] = (newVisited[wordIdx] ?? 0) | bitWithin; // wordIdx in range by invariant
       
       const nextVertices = graphEdge.adjacentVertices.filter((v2: string) => v2 !== vertexId);
       for (const nextVertex of nextVertices) {
@@ -139,11 +102,6 @@ function calculateLongestRoad(playerId: PlayerId, board: ICatanState['board']): 
   for (const edgeId of playerEdges) {
     const graphEdge = boardGraph.edges[edgeId];
     if (!graphEdge) continue;
-    const bitIdx = edgeToBit.get(edgeId);
-    if (bitIdx === undefined) continue;
-    const wordIdx = bitIdx >> 4;
-    const bitWithin = 1 << (bitIdx & 0xF);
-    // wordIdx in range by invariant (EDGE_COUNT=72 → 5 words)
     const initVisited = new Uint16Array(Math.ceil(EDGE_COUNT / 16));
     // Do NOT pre-mark the initial edge - start with empty visited state like the original
     
@@ -497,6 +455,18 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
         nextState.placementStep = 'ROAD';
         nextState.pendingRoadVertex = vertexId;
 
+        // Official Catan: the second initial settlement grants one resource per
+        // adjacent non-desert terrain hex.
+        if (currentState.turnPhase === 'INITIAL_PLACEMENT_2') {
+          const player = nextPlayers.find(p => p.id === action.playerId);
+          if (player) {
+            const granted = getInitialSettlementResources(nextState, vertexId);
+            for (const res of Object.keys(granted) as TradeableResource[]) {
+              player.resources[res] += granted[res] ?? 0;
+            }
+          }
+        }
+
         events.push({ type: 'SETTLEMENT_BUILT', playerId: action.playerId, vertexId });
         checkWinConditionAndAwards(nextState, events);
         return { success: true, data: { nextState, events } };
@@ -586,10 +556,9 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
           if (!victim) return { success: false, error: 'Invalid victim' };
           
           // Validate victim is adjacent
-          const adjacentVertices = Object.keys(boardGraph.vertices).filter(vId => boardGraph.vertices[vId]!.adjacentHexes.includes(action.hexId));
-          const hasVictimBuilding = adjacentVertices.some(vId => nextBoard.vertices[vId]?.owner === action.targetPlayerId);
-          
-          if (!hasVictimBuilding) return { success: false, error: 'Victim is not adjacent to hex' };
+          if (!isPlayerAdjacentToHex(nextBoard, action.hexId, action.targetPlayerId)) {
+            return { success: false, error: 'Victim is not adjacent to hex' };
+          }
           
           const stealableResources: (keyof typeof victim.resources)[] = [];
           for (const res of Object.keys(victim.resources) as (keyof typeof victim.resources)[]) {
@@ -604,7 +573,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
             
             victim.resources[stolenResource] -= 1;
             activePlayer.resources[stolenResource] += 1;
-            events.push({ type: 'STOLEN_RESOURCE', thiefId: action.playerId, victimId: action.targetPlayerId, resource: stolenResource as Exclude<ResourceType, 'DESERT'> });
+            events.push({ type: 'STOLEN_RESOURCE', thiefId: action.playerId, victimId: action.targetPlayerId });
           }
         }
         
@@ -736,26 +705,8 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
           return { success: false, error: 'Cannot trade matching resources' };
         }
         
-        // Find best exchange rate for offerResource
-        let bestRate = 4;
-        
-        // Check ports owned by player
-        Object.values(nextBoard.vertices).forEach(vertex => {
-          if (vertex.owner === action.playerId && vertex.building) {
-            // Check adjacent edges for ports
-            const adjacentEdges = boardGraph.vertices[vertex.id]!.adjacentEdges;
-            adjacentEdges.forEach(eId => {
-              const edge = nextBoard.edges[eId];
-              if (edge && edge.port) {
-                if (edge.port === '3:1') {
-                  bestRate = Math.min(bestRate, 3);
-                } else if (edge.port === offerResource) {
-                  bestRate = Math.min(bestRate, 2);
-                }
-              }
-            });
-          }
-        });
+        // Find best exchange rate for offerResource from owned ports
+        const bestRate = getBankExchangeRate({ board: nextBoard }, action.playerId, offerResource);
         
         const totalCost = bestRate * amount;
         if (activePlayer.resources[offerResource as keyof typeof activePlayer.resources] < totalCost) {
@@ -844,7 +795,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
       case 'BUY_DEV_CARD': {
         if (action.playerId !== currentState.activePlayerId) return { success: false, error: 'Not your turn' };
         if (currentState.turnPhase !== 'MAIN_TURN') return { success: false, error: 'Cannot buy development card now' };
-        if (activePlayer.resources.ORE < 1 || activePlayer.resources.WHEAT < 1 || activePlayer.resources.SHEEP < 1) {
+        if (!canAffordDevCard(activePlayer)) {
           return { success: false, error: 'Not enough resources' };
         }
         if (nextState.devCardDeck.length === 0) {
@@ -920,7 +871,7 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
             
             victim.resources[stolenResource] -= 1;
             activePlayer.resources[stolenResource] += 1;
-            events.push({ type: 'STOLEN_RESOURCE', thiefId: action.playerId, victimId: action.targetPlayerId, resource: stolenResource as Exclude<ResourceType, 'DESERT'> });
+            events.push({ type: 'STOLEN_RESOURCE', thiefId: action.playerId, victimId: action.targetPlayerId });
           }
         }
         
@@ -1162,6 +1113,15 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
           );
           if (!vertexId) return { success: false, error: 'No legal initial vertex' };
           ensureBoard().vertices[vertexId] = { ...nextBoard.vertices[vertexId]!, owner: action.playerId, building: 'SETTLEMENT' };
+          if (currentState.turnPhase === 'INITIAL_PLACEMENT_2') {
+            const player = nextPlayers.find(p => p.id === action.playerId);
+            if (player) {
+              const granted = getInitialSettlementResources(nextState, vertexId);
+              for (const res of Object.keys(granted) as TradeableResource[]) {
+                player.resources[res] += granted[res] ?? 0;
+              }
+            }
+          }
           events.push({ type: 'SETTLEMENT_BUILT', playerId: action.playerId, vertexId });
           anchorVertex = vertexId;
         }
@@ -1263,17 +1223,29 @@ export const CatanEngine: IGameEngine<ICatanState, ICatanAction, ICatanEvent> = 
   },
 
   getStateForPlayer(currentState: Readonly<ICatanState>, playerId: PlayerId): ICatanState {
+    // Post-game reveal policy (Rule 6): once the match is finished, hidden
+    // information is revealed for post-game review.
+    if (currentState.status === 'FINISHED') {
+      return currentState;
+    }
+
     // CRITICAL-2/3: hide hidden information for each player.
+    // - opp's resource composition: expose only the total card count
     // - opp's development cards: expose only the count (not id/type/boughtThisTurn)
     // - devCardDeck: expose only the remaining count (not the ordered contents)
     return {
       ...currentState,
       devCardDeck: Array.from({ length: currentState.devCardDeck.length }, () => 'HIDDEN' as DevCardType),
-      players: currentState.players.map(p =>
-        p.id === playerId
-          ? p
-          : { ...p, developmentCards: p.developmentCards.map(() => ({ id: 'HIDDEN', type: 'KNIGHT' as DevCardType, boughtThisTurn: false })) }
-      )
+      players: currentState.players.map(p => {
+        if (p.id === playerId) return p;
+        const resourceCount = getResourceCount(p);
+        return {
+          ...p,
+          resources: { WOOD: 0, BRICK: 0, SHEEP: 0, WHEAT: 0, ORE: 0 },
+          resourceCount,
+          developmentCards: p.developmentCards.map(() => ({ id: 'HIDDEN', type: 'KNIGHT' as DevCardType, boughtThisTurn: false })),
+        };
+      })
     };
   }
 };
